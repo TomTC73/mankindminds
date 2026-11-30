@@ -298,30 +298,112 @@
 
 .discovery-board-panel {
   margin: 0 0 28px;
-  padding: 22px;
-  border: 1px solid #deded9;
-  background: #fff;
+  padding: clamp(22px, 3vw, 34px);
+  border: 1px solid #deded8;
+  border-radius: 16px;
+  background: #fffefa;
+  box-shadow: 0 8px 32px rgba(37, 34, 28, .04);
   font-size: 13px;
   line-height: 1.5;
 }
 
 .discovery-board-panel p { margin: 10px 0 0; color: #5f5f5a; }
 .discovery-board-panel a { text-decoration: underline; }
-.discovery-board-controls, .discovery-board-controls form { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-.discovery-board-controls label { display: grid; gap: 6px; font-size: 12px; font-weight: 700; }
+.discovery-board-panel-heading { display: flex; align-items: start; justify-content: space-between; gap: 20px; }
+.discovery-board-kicker { color: #77746b; font-size: 10px; font-weight: 700; letter-spacing: .14em; }
+.discovery-board-panel-heading h3 { margin: 8px 0 0; font: 400 25px/1.2 Georgia, "Times New Roman", serif; letter-spacing: -.02em; }
+.discovery-board-panel-heading p { margin-top: 6px; }
+.discovery-board-private {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid #e8e5dd;
+  border-radius: 999px;
+  color: #666259;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.discovery-board-private svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.5; }
+.discovery-board-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 22px 40px;
+  margin-top: 25px;
+  padding-top: 22px;
+  border-top: 1px solid #efede8;
+}
+.discovery-board-select { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.discovery-board-controls label { display: grid; gap: 8px; color: #494842; font-size: 12px; font-weight: 700; }
 .discovery-board-controls input, .discovery-board-controls select {
-  min-height: 40px;
-  padding: 8px 10px;
-  border: 1px solid #bcbcb5;
+  min-height: 44px;
+  padding: 10px 13px;
+  border: 1px solid #d6d3ca;
+  border-radius: 8px;
   background: #fff;
   font: inherit;
 }
-.discovery-board-controls button { min-height: 40px; padding: 8px 10px; }
-.discovery-board-controls form button { background: #171717; color: #fff; text-decoration: none; }
+.discovery-board-controls select { min-width: 190px; color: #171717; cursor: pointer; }
+.discovery-board-panel .discovery-board-delete { min-height: 44px; padding: 8px 0; color: #706d65; font-size: 12px; }
+.discovery-board-panel .discovery-board-delete:hover { color: #171717; }
+.discovery-board-create { flex: 1 1 280px; max-width: 430px; }
+.discovery-board-create > div { display: flex; gap: 8px; margin-top: 8px; }
+.discovery-board-create input { flex: 1; min-width: 0; }
+.discovery-board-panel .discovery-board-create button,
+.discovery-board-empty button,
+.discovery-save-no-boards button {
+  min-height: 44px;
+  padding: 10px 17px;
+  border: 1px solid #20201e;
+  border-radius: 8px;
+  background: #20201e;
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+.discovery-board-create button span { margin-right: 4px; font-size: 17px; font-weight: 400; vertical-align: -1px; }
+.discovery-board-panel .discovery-board-create button:hover,
+.discovery-board-empty button:hover,
+.discovery-save-no-boards button:hover { background: #45443f; }
 .discovery-error { padding: 12px 14px; border-left: 2px solid #9a453b; background: #f2e9e7; color: #7d332c; font-size: 13px; line-height: 1.5; }
 .discovery-status { color: #686863; padding: 30px 0; font-size: 14px; }
 .discovery-empty { padding: 55px 0; color: #686863; text-align: center; }
 .discovery-empty h2 { color: #171717; font: 400 30px Georgia, serif; }
+.discovery-board-empty { padding: 46px 20px 52px; border: 1px dashed #dedbd2; border-radius: 16px; background: #f3f2ed; }
+.discovery-board-empty h2 { margin: 0; font-size: 26px; }
+.discovery-board-empty p { margin: 10px auto 20px; max-width: 360px; font-size: 13px; line-height: 1.6; }
+.discovery-board-empty button span, .discovery-save-no-boards button span { margin-left: 12px; }
+
+.discovery-save-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: min(620px, calc(100% - 32px));
+  padding: 28px;
+  border: 1px solid #e0ddd4;
+  border-radius: 18px;
+  background: #fffefa;
+  color: #171717;
+  box-shadow: 0 22px 80px rgba(0, 0, 0, .22);
+}
+.discovery-save-dialog::backdrop { background: rgba(25, 24, 21, .5); }
+.discovery-save-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; }
+.discovery-save-heading h2 { margin: 8px 0 0; font: 400 28px/1.15 Georgia, "Times New Roman", serif; letter-spacing: -.02em; }
+.discovery-save-heading p, .discovery-save-message, .discovery-save-no-boards p { color: #686863; font-size: 13px; line-height: 1.5; }
+.discovery-save-heading p { margin: 8px 0 0; }
+.discovery-save-close { width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: #f0efe9; color: #353530; font-size: 23px; line-height: 1; cursor: pointer; }
+.discovery-save-close:hover { background: #e4e2da; }
+.discovery-save-list { display: grid; gap: 6px; margin-top: 22px; }
+.discovery-save-list button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #171717; text-align: left; font: inherit; cursor: pointer; }
+.discovery-save-list button:hover { border-color: #e7e4dc; background: #f7f6f1; }
+.discovery-save-board-icon { display: grid; flex: 0 0 42px; height: 42px; place-items: center; border-radius: 8px; background: #eeece4; color: #777166; font-size: 21px; }
+.discovery-save-board-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; font-weight: 700; }
+.discovery-save-action { padding: 8px 11px; border-radius: 7px; background: #22221f; color: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.discovery-save-list button[aria-pressed="true"] .discovery-save-action { background: #ecebe5; color: #3e3d37; }
+.discovery-save-no-boards { margin-top: 22px; }
+.discovery-save-no-boards button { margin-top: 6px; }
 
 .discovery-grid {
   columns: 5 220px;
@@ -446,6 +528,11 @@
   .discovery-search { min-width: 0; }
   .discovery-feed-heading { margin-top: 30px; }
   .discovery-feed-heading h2 { font-size: 23px; }
+  .discovery-board-panel-heading { flex-wrap: wrap; }
+  .discovery-board-controls { align-items: stretch; }
+  .discovery-board-select, .discovery-board-create { width: 100%; max-width: none; }
+  .discovery-board-select label { flex: 1; min-width: 0; }
+  .discovery-board-controls select { width: 100%; min-width: 0; }
   .discovery-grid { columns: 2; column-gap: 6px; }
   .discovery-card { margin-bottom: 11px; }
   .discovery-card-details { gap: 6px; padding: 32px 8px 8px; }
