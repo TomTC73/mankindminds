@@ -7,7 +7,8 @@ import { API_URL, resolveCreatorImageUrl } from "./apiConfig";
 import "./index.css";
 import "./AccountPage.css";
 import PhotoTags from "./PhotoTags";
-import { MAX_PORTFOLIO_SLOTS, MAX_TEXT_CHARS, PORTFOLIO_ACCEPT, portfolioFileProblem } from "./portfolioMedia";
+import "./PortfolioMedia.css";
+import { MAX_PORTFOLIO_SLOTS, MAX_TEXT_CHARS, PORTFOLIO_ACCEPT, portfolioFileProblem, profileImageProblem } from "./portfolioMedia";
 const categories = ["Tattoos", "Music", "Writing", "Videos", "Art"];
 const platforms = ["Instagram", "TikTok", "YouTube", "Website", "Other"];
 const EMPTY_IMAGE_IDS = [];
@@ -32,6 +33,7 @@ function AccountTextPreview({ url }) {
   }, [url]);
   return <a className="account-gallery-text" href={url} target="_blank" rel="noopener noreferrer">{error || text || "Loading text…"}</a>;
 }
+const EMPTY_MEDIA_TYPES = {};
 function AccountPage() {
   const {
     account, loading, previewOnly, signIn, signUp, sendSignupVerificationCode,
@@ -50,6 +52,7 @@ function AccountPage() {
   const accountStatusLabel = {
     PENDING: "Under review",
     PERSONAL: "Personal account",
+    UNDER_REVIEW: "Under review",
     APPROVED: "Approved",
     REJECTED: "Not approved",
     BANNED: "Restricted",
@@ -59,6 +62,7 @@ function AccountPage() {
       ? "Your profile is under review. You should hear back within 48 hours. It will remain private until approved. This is a local sample, not a real submission."
       : "Your profile is under review. You should hear back within 48 hours. It will remain private until it is approved.",
     PERSONAL: "Your boards are private. You can upload work whenever you like; your profile and photos will be reviewed before they appear publicly.",
+    UNDER_REVIEW: "Your account is temporarily under review by the Mankind Minds team. Your profile is hidden until the review is finished.",
     APPROVED: "Your profile has been approved by the Mankind Minds team.",
     REJECTED: "Your submission was not approved. Please check your email for details or contact the team.",
     BANNED: "Your account is restricted. Please contact the team if you need help.",
@@ -122,6 +126,7 @@ function AccountPage() {
   useEffect(() => {
     if (!account?.legacyCreatorSlug) return undefined;
     let active = true;
+    setDetailsLoading(true);
     fetch(`${API_URL}/creators/${encodeURIComponent(account.legacyCreatorSlug)}`)
       .then((response) => {
         if (!response.ok) throw new Error(`Creator profile request failed (${response.status}).`);
@@ -145,16 +150,23 @@ function AccountPage() {
       .catch((requestError) => {
         console.error("Could not load the existing creator details:", requestError);
         if (active) setError("Your existing profile details could not be loaded. Refresh to try again.");
-      });
+      })
+      .finally(() => { if (active) setDetailsLoading(false); });
     return () => { active = false; };
   }, [account?.legacyCreatorSlug]);
   const [profilePhotoUrl, setProfilePhotoUrl] = useState("");
   const [galleryPhotos, setGalleryPhotos] = useState([]);
+  const [mediaLoading, setMediaLoading] = useState(true);
+  const [detailsLoading, setDetailsLoading] = useState(false);
   const [imageError, setImageError] = useState("");
   const [pendingWorks, setPendingWorks] = useState([]);
   const [textOpen, setTextOpen] = useState(false);
   const [draftText, setDraftText] = useState("");
   const galleryImageIds = account?.galleryImageIds || EMPTY_IMAGE_IDS;
+  const mediaTypes = account?.mediaTypes || EMPTY_MEDIA_TYPES;
+  const heldImageIds = account?.heldImageIds || EMPTY_IMAGE_IDS;
+  const galleryLoading = mediaLoading && galleryPhotos.length === 0 && galleryImageIds.length > 0;
+  const profilePhotoHeld = Boolean(account?.profileImageId) && heldImageIds.includes(account.profileImageId);
   useEffect(() => {
     setPendingWorks([]);
     setDraftText("");
@@ -166,6 +178,7 @@ function AccountPage() {
     const loadLegacyPhoto = async () => {
       setProfilePhotoUrl("");
       if (!account?.legacyCreatorSlug) {
+        if (active) setMediaLoading(false);
         return;
       }
       try {
@@ -177,7 +190,9 @@ function AccountPage() {
         console.error("Could not load the existing creator profile:", requestError);
         if (active) setImageError("Your existing profile picture could not be loaded. Refresh to try again.");
       }
+      if (active) setMediaLoading(false);
     };
+    setMediaLoading(true);
     if (account?.claimRequired) {
       setGalleryPhotos([]);
       setImageError("");
@@ -212,10 +227,11 @@ function AccountPage() {
         });
         setProfilePhotoUrl(account?.profileImageId ? fulfilledUrls[0] : "");
         if (!account?.profileImageId) loadLegacyPhoto();
+        else setMediaLoading(false);
         setGalleryPhotos(galleryImageIds.map((id, index) => ({
           id,
-          type: account?.mediaTypes?.[id] || "image",
           url: fulfilledUrls[index + (account?.profileImageId ? 1 : 0)],
+          type: mediaTypes[id] || "image",
         })));
         setImageError(results.some((result) => result.status === "rejected")
           ? "Some photos could not be loaded. Refresh to try again."
@@ -225,7 +241,7 @@ function AccountPage() {
       active = false;
       objectUrls.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [account?.claimRequired, account?.profileImageId, account?.mediaTypes, galleryImageIds, loadImage]);
+  }, [account?.claimRequired, account?.profileImageId, galleryImageIds, mediaTypes, loadImage]);
   const change = (event) => setForm((previous) => ({
     ...previous,
     [event.target.name]: event.target.value,
@@ -449,10 +465,12 @@ function AccountPage() {
       await stageWorks(files);
       return;
     }
-    const oversizedFile = files.find((file) => file.size > 5 * 1024 * 1024);
-    if (oversizedFile) {
-      setImageError(`${oversizedFile.name} is larger than the 5 MB limit. Choose a smaller image.`);
-      return;
+    for (const file of files) {
+      const problem = profileImageProblem(file);
+      if (problem) {
+        setImageError(problem);
+        return;
+      }
     }
     setBusy(true);
     setError("");
@@ -463,6 +481,7 @@ function AccountPage() {
       setMessage("Your profile photo has been updated.");
     } catch (requestError) {
       setError(requestError.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -502,16 +521,14 @@ function AccountPage() {
     }
   };
   const removePhoto = async (imageId) => {
-    setBusy(true);
     setError("");
     setMessage("");
+    setGalleryPhotos((previous) => previous.filter((photo) => photo.id !== imageId));
     try {
       await deleteImage(imageId);
-      setMessage("Photo removed.");
+      setMessage("Removed from your portfolio.");
     } catch (requestError) {
       setError(requestError.message);
-    } finally {
-      setBusy(false);
     }
   };
   const handleSignOut = async () => {
@@ -658,7 +675,7 @@ function AccountPage() {
           ) : account ? (
             <>
               <section
-                className={`account-status-banner account-status-banner-${accountStatus.toLowerCase()}`}
+                className={`account-status-banner account-status-banner-${accountStatus.toLowerCase().replace("under_review", "pending")}`}
                 aria-label={`Profile status: ${accountStatusLabel}`}
                 role="status"
               >
@@ -681,6 +698,12 @@ function AccountPage() {
                   </div>
                 )}
               </div>
+              {(mediaLoading || detailsLoading) && (
+                <div className="account-loading-note" role="status">
+                  <span className="account-loading-mark" aria-hidden="true" />
+                  Still loading your saved photos and details. They will appear here in a moment.
+                </div>
+              )}
               {previewOnly && (
                 <div className="account-notice account-preview-notice" role="status">
                   <span className="account-notice-icon" aria-hidden="true">D</span>
@@ -738,7 +761,10 @@ function AccountPage() {
                 <p className="account-section-description">A clear profile image and a few examples of your work help visitors get to know you.</p>
                 <div className="account-photo-tools">
                   <div className="account-profile-photo">
-                    {profilePhotoUrl ? <img src={profilePhotoUrl} alt="Your profile" /> : <span className="account-photo-placeholder" aria-hidden="true">{form.displayName?.trim()?.charAt(0)?.toUpperCase() || "＋"}</span>}
+                    {profilePhotoUrl ? <img src={profilePhotoUrl} alt="Your profile" />
+                      : mediaLoading ? <span className="account-skeleton" role="status" aria-label="Loading profile photo" />
+                      : <span className="account-photo-placeholder" aria-hidden="true">{form.displayName?.trim()?.charAt(0)?.toUpperCase() || "＋"}</span>}
+                    {profilePhotoUrl && profilePhotoHeld && <span className="photo-under-review">Under review</span>}
                   </div>
                   <div className="account-photo-actions">
                     <label className="account-upload-label">
@@ -785,22 +811,33 @@ function AccountPage() {
                     <button className="button" type="submit" disabled={busy}>{busy ? "Uploading…" : "Upload work"}</button>
                   </form>
                 )}
+                {galleryLoading && (
+                  <div className="account-gallery" role="status" aria-label="Loading your portfolio">
+                    {galleryImageIds.map((id) => (
+                      <div className="account-gallery-item" key={id}>
+                        <div className="account-gallery-frame"><span className="account-skeleton" /></div>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {galleryPhotos.length > 0 && (
                   <div className="account-gallery">
                     {galleryPhotos.map((photo) => (
                       <div className="account-gallery-item" key={photo.id}>
-                        {!photo.url ? <div className="account-gallery-image-error">Work unavailable</div>
-                          : photo.type === "video" ? <video src={photo.url} controls preload="metadata" playsInline aria-label={`${form.displayName || "Your"} portfolio video`} />
-                          : photo.type === "text" ? <AccountTextPreview url={photo.url} />
-                          : <img src={photo.url} alt={`${form.displayName || "Your"} portfolio work`} />}
-                        {account.heldImageIds?.includes(photo.id) && <p>Under review</p>}
+                        <div className="account-gallery-frame">
+                          {!photo.url ? <div className="account-gallery-image-error">Work unavailable</div>
+                            : photo.type === "video" ? <video src={photo.url} controls preload="metadata" playsInline aria-label={`${form.displayName || "Your"} portfolio video`} />
+                            : photo.type === "text" ? <AccountTextPreview url={photo.url} />
+                            : <img src={photo.url} alt={`${form.displayName || "Your"} portfolio work`} />}
+                          {photo.url && heldImageIds.includes(photo.id) && <span className="photo-under-review">Under review</span>}
+                        </div>
                         <button className="account-remove-photo" type="button" disabled={busy || previewOnly} onClick={() => removePhoto(photo.id)}>Remove work</button>
                         <PhotoTags imageId={photo.id} initialTags={account.imageTags?.[photo.id] || EMPTY_IMAGE_IDS} disabled={busy || previewOnly} />
                       </div>
                     ))}
                   </div>
                 )}
-                {galleryPhotos.length === 0 && <p className="account-gallery-empty">Your portfolio work will appear here. Add up to eight examples of your work.</p>}
+                {galleryPhotos.length === 0 && !galleryLoading && !mediaLoading && <p className="account-gallery-empty">Your portfolio will appear here. Add up to eight images, short videos, or pieces of writing.</p>}
                 {imageError && <p className="account-error" role="alert">{imageError}</p>}
               </section>
               <button

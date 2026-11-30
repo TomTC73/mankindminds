@@ -15,6 +15,7 @@ import CreatorApplication from "./CreatorApplication";
 import PrivacyPolicy from "./PrivacyPolicy";
 import Terms from "./Terms";
 import AnalyticsTracker from "./AnalyticsTracker";
+import ConsentBanner from "./ConsentBanner";
 import Artists from "./artists";
 import Report from "./Report";
 import AccountPage from "./AccountPage";
@@ -23,6 +24,7 @@ import AccountRequired from "./AccountRequired";
 import MemberProfile from "./MemberProfile";
 import About from "./About";
 import Discovery from "./Discovery";
+import { API_URL } from "./apiConfig";
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -35,10 +37,23 @@ function ScrollToTop() {
 }
 
 function App() {
+  // Wake the AI photo checker as soon as someone opens the site, so it is ready by the time they upload.
+  useEffect(() => {
+    try {
+      const last = Number(sessionStorage.getItem("aiWarmUpAt") || 0);
+      if (Date.now() - last < 3 * 60 * 1000) return;
+      sessionStorage.setItem("aiWarmUpAt", String(Date.now()));
+    } catch {
+      // sessionStorage may be unavailable; the server rate-limits anyway.
+    }
+    fetch(`${API_URL}/warm-up`, { method: "POST" }).catch(() => {});
+  }, []);
+
   return (
     <BrowserRouter>
       <ScrollToTop />
       <AnalyticsTracker />
+      <ConsentBanner />
       <AccountProvider>
        <Routes>
         <Route path="/" element={<Discovery />} />

@@ -5,6 +5,7 @@ Run with `python app.py` or package with:
 """
 
 import base64
+import io
 import json
 import mimetypes
 import os
@@ -18,6 +19,11 @@ import urllib.request
 import webbrowser
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+
+try:
+    from PIL import Image, ImageOps, ImageTk
+except ImportError:  # thumbnails are optional; images then open in the default viewer
+    Image = ImageOps = ImageTk = None
 
 
 OWNER = "TomTC73"
@@ -205,11 +211,34 @@ class AccountAdminClient:
     def accounts(self):
         return self.request("GET", "/staff")
 
-    def set_status(self, account_id, status):
-        return self.request("PUT", f"/staff/{urllib.parse.quote(account_id, safe='')}/status", {"status": status})
+    def set_status(self, account_id, status, reason=None):
+        body = {"status": status}
+        if reason:
+            body["reason"] = reason
+        return self.request("PUT", f"/staff/{urllib.parse.quote(account_id, safe='')}/status", body)
+
+    def approve_image(self, account_id, image_id):
+        return self.request(
+            "POST",
+            f"/staff/{urllib.parse.quote(account_id, safe='')}/images/{urllib.parse.quote(image_id, safe='')}/approve",
+        )
+
+    def reject_image(self, account_id, image_id, reason):
+        return self.request(
+            "POST",
+            f"/staff/{urllib.parse.quote(account_id, safe='')}/images/{urllib.parse.quote(image_id, safe='')}/reject",
+            {"reason": reason},
+        )
 
     def issue_claim_credentials(self, account_id):
         return self.request("POST", f"/staff/{urllib.parse.quote(account_id, safe='')}/claim-credentials")
+
+    def email_claim_credentials(self, account_id, email, credentials):
+        return self.request(
+            "POST",
+            f"/staff/{urllib.parse.quote(account_id, safe='')}/claim-credentials/email",
+            {"email": email, "username": credentials["username"], "temporaryPassword": credentials["temporaryPassword"]},
+        )
 
     def import_legacy_claim(self, creator):
         return self.request("POST", "/staff/legacy-claim", creator)
@@ -223,6 +252,9 @@ class AccountAdminClient:
     def resend_rejection_email(self, account_id):
         return self.request("POST", f"/staff/{urllib.parse.quote(account_id, safe='')}/rejection-email")
 
+    def send_invite(self, email, name=""):
+        return self.request("POST", "/staff/invite", {"email": email, "name": name})
+
     def update_profile(self, account_id, profile):
         return self.request("PUT", f"/staff/{urllib.parse.quote(account_id, safe='')}/profile", profile)
 
@@ -232,9 +264,15 @@ class AccountAdminClient:
     def upload_image(self, account_id, file_path, kind):
         with open(file_path, "rb") as image:
             content = image.read()
-        if not content or len(content) > 5 * 1024 * 1024:
-            raise ValueError("Choose an image no larger than 5 MB.")
-        content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
+        extension = os.path.splitext(file_path)[1].lower()
+        limit = 25 if extension in (".mp4", ".mov", ".webm") else 5
+        if not content or len(content) > limit * 1024 * 1024:
+            raise ValueError(f"Choose a file no larger than {limit} MB.")
+        content_type = {
+            ".mov": "video/quicktime",
+            ".txt": "text/plain",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }.get(extension) or mimetypes.guess_type(file_path)[0] or "application/octet-stream"
         boundary = "----MankindMinds" + os.urandom(16).hex()
         filename = os.path.basename(file_path).replace('"', "")
         body = (
@@ -271,13 +309,13 @@ class AccountAdminClient:
             f"{urllib.parse.quote(image_id, safe='')}"
         )
         request = urllib.request.Request(url, method="GET")
-        request.add_header("Accept", "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,text/plain")
+        request.add_header("Accept", "*/*")
         request.add_header("Authorization", "Bearer " + self.token)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=120) as response:
                 content_type = response.headers.get_content_type()
                 if content_type not in ("image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime", "text/plain"):
-                    raise RuntimeError("The account service returned an unsupported work type.")
+                    raise RuntimeError("The account service returned an unsupported photo type.")
                 return response.read(), content_type
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
@@ -288,6 +326,15 @@ class AccountAdminClient:
 
     def bans(self):
         return self.request("GET", "/staff/bans")
+
+    def ai_settings(self):
+        return self.request("GET", "/staff/ai-settings")
+
+    def set_ai_settings(self, reject_ai_percent, verify_real_percent):
+        return self.request(
+            "PUT", "/staff/ai-settings",
+            {"rejectAiPercent": reject_ai_percent, "verifyRealPercent": verify_real_percent},
+        )
 
     def add_ban(self, ban_type, value):
         return self.request("POST", "/staff/bans", {"type": ban_type, "value": value})
@@ -604,6 +651,10 @@ class App(tk.Tk):
         tabs.add(rejected_tab, text="Rejected")
         self.build_rejected_account_queue(rejected_tab)
 
+        invite_tab = ttk.Frame(tabs, style="Panel.TFrame", padding=20)
+        tabs.add(invite_tab, text="Invite")
+        self.build_invite_panel(invite_tab)
+
         tools_tab = ttk.Frame(tabs, style="Panel.TFrame", padding=20)
         tabs.add(tools_tab, text="Tools")
         tool_sections = ttk.Notebook(tools_tab)
@@ -665,7 +716,7 @@ class App(tk.Tk):
             ("category", "Category", 120),
             ("verification", "Creator status", 110),
             ("email_verified", "Email verified", 110),
-            ("photos", "Items", 75),
+            ("photos", "Photos", 75),
         ):
             self.account_tree.heading(column, text=title)
             self.account_tree.column(column, width=width)
@@ -692,7 +743,7 @@ class App(tk.Tk):
         )
         self.account_photo_tree.heading("kind", text="Photo")
         self.account_photo_tree.heading("id", text="Photo identifier")
-        self.account_photo_tree.column("kind", width=110)
+        self.account_photo_tree.column("kind", width=330)
         self.account_photo_tree.column("id", width=330)
         self.account_photo_tree.bind("<<TreeviewSelect>>", self.select_account_photo)
         self.account_photo_tree.grid(row=0, column=0, columnspan=3, sticky="ew")
@@ -710,6 +761,11 @@ class App(tk.Tk):
             photo_actions, text="Delete selected photo", command=self.delete_selected_account_photo,
         )
         self.account_delete_photo_button.pack(side="left", padx=(8, 0))
+        self.account_view_media_button = ttk.Button(
+            photo_actions, text="Review all media",
+            command=lambda: self.open_review_gallery(self.selected_account()),
+        )
+        self.account_view_media_button.pack(side="left", padx=(8, 0))
 
         actions = ttk.Frame(parent, style="Panel.TFrame")
         actions.grid(row=5, column=0, columnspan=2, sticky="w", pady=(8, 0))
@@ -742,6 +798,49 @@ class App(tk.Tk):
         self.unban_button = ttk.Button(ban_frame, text="Remove selected ban", command=self.remove_selected_ban)
         self.unban_button.grid(row=1, column=2, padx=(8, 0), pady=(10, 0), sticky="n")
 
+    def build_invite_panel(self, parent):
+        parent.columnconfigure(0, weight=1)
+        ttk.Label(parent, text="Invite someone to join", style="Section.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(
+            parent,
+            text="Sends a personal invitation to someone who previously registered their interest in Mankind Minds.",
+            style="Muted.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 18))
+        form = ttk.Frame(parent, style="Panel.TFrame")
+        form.grid(row=2, column=0, sticky="w")
+        ttk.Label(form, text="Email address", style="Muted.TLabel").grid(row=0, column=0, sticky="w")
+        self.invite_email = ttk.Entry(form, width=48)
+        self.invite_email.grid(row=1, column=0, sticky="w", pady=(4, 14))
+        ttk.Label(form, text="Name (optional)", style="Muted.TLabel").grid(row=2, column=0, sticky="w")
+        self.invite_name = ttk.Entry(form, width=48)
+        self.invite_name.grid(row=3, column=0, sticky="w", pady=(4, 18))
+        self.invite_send_button = ttk.Button(
+            form, text="Send email", style="Accent.TButton", command=self.send_invite_email,
+        )
+        self.invite_send_button.grid(row=4, column=0, sticky="w")
+        self.invite_email.bind("<Return>", lambda _event: self.send_invite_email())
+        self.invite_name.bind("<Return>", lambda _event: self.send_invite_email())
+
+    def send_invite_email(self):
+        email = self.invite_email.get().strip()
+        name = self.invite_name.get().strip()
+        if not re.fullmatch(r"[^\s@<>\"]+@[^\s@<>\"]+\.[^\s@<>\"]+", email):
+            messagebox.showerror("Send invite", "Enter a valid email address.")
+            return
+        if not messagebox.askyesno("Send invite", f"Send the invitation email to {email}?"):
+            return
+
+        def done():
+            self.invite_email.delete(0, "end")
+            self.invite_name.delete(0, "end")
+
+        self.account_admin_action(
+            "Send invite",
+            lambda: self.account_admin.send_invite(email, name),
+            f"Invitation sent to {email}.",
+            on_success=done,
+        )
+
     def build_suggested_artist_queue(self, parent):
         parent.columnconfigure(0, weight=1)
         parent.rowconfigure(1, weight=1)
@@ -761,7 +860,7 @@ class App(tk.Tk):
 
         self.suggested_artist_tree = ttk.Treeview(
             parent,
-            columns=("name", "category", "email", "photos"),
+            columns=("name", "category", "email", "photos", "review"),
             show="headings",
             selectmode="browse",
         )
@@ -773,12 +872,14 @@ class App(tk.Tk):
         ):
             self.suggested_artist_tree.heading(column, text=title)
             self.suggested_artist_tree.column(column, width=width)
+        self.suggested_artist_tree.heading("review", text="AI review")
+        self.suggested_artist_tree.column("review", width=190)
         self.suggested_artist_tree.grid(row=1, column=0, sticky="nsew", pady=(16, 10))
         self.suggested_artist_tree.bind("<<TreeviewSelect>>", self.select_suggested_artist)
         actions = ttk.Frame(parent, style="Panel.TFrame")
         actions.grid(row=2, column=0, sticky="w")
         self.suggested_review_button = ttk.Button(
-            actions, text="Review profile & work", command=self.open_suggested_artist,
+            actions, text="Review profile & photos", command=self.open_suggested_artist,
         )
         self.suggested_review_button.pack(side="left")
         self.suggested_approve_button = ttk.Button(
@@ -793,7 +894,78 @@ class App(tk.Tk):
             actions, text="Delete account", command=self.delete_selected_suggested_account,
         )
         self.suggested_delete_button.pack(side="left", padx=(8, 0))
+        ttk.Button(
+            actions, text="AI photo thresholds...", command=self.open_ai_threshold_dialog,
+        ).pack(side="left", padx=(8, 0))
         self.select_suggested_artist()
+
+    def open_ai_threshold_dialog(self):
+        if not self.account_admin:
+            messagebox.showinfo("AI photo thresholds", "Sign in with GitHub and load member accounts first.")
+            return
+        self.set_status("Loading AI photo thresholds...", PALETTE["accent"])
+
+        def load():
+            try:
+                settings = self.account_admin.ai_settings()
+                self.after(0, lambda: self.show_ai_threshold_dialog(settings))
+            except Exception as error:
+                self.after(0, lambda message=str(error): messagebox.showerror("Could not load thresholds", message))
+
+        threading.Thread(target=load, daemon=True).start()
+
+    def show_ai_threshold_dialog(self, settings):
+        window = tk.Toplevel(self)
+        window.title("AI photo thresholds")
+        window.transient(self)
+        window.grab_set()
+        body = ttk.Frame(window, padding=20)
+        body.pack(fill="both", expand=True)
+        ttk.Label(
+            body,
+            text=(
+                "Photos are scored by the AI detector. Above the reject level they are rejected automatically; "
+                "above the verify level they are verified as AI-free automatically. Anything between goes to manual review.\n"
+                "Lower numbers decide more photos automatically; higher numbers send more to staff."
+            ),
+            wraplength=460, justify="left",
+        ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 12))
+        reject = tk.StringVar(value=str(settings.get("rejectAiPercent", 90)))
+        verify = tk.StringVar(value=str(settings.get("verifyRealPercent", 90)))
+        ttk.Label(body, text="Reject as AI at or above (% AI confidence):").grid(row=1, column=0, sticky="w", pady=4)
+        ttk.Spinbox(body, from_=50, to=99.9, increment=1, textvariable=reject, width=8).grid(row=1, column=1, padx=(12, 0))
+        ttk.Label(body, text="Verify as AI-free at or above (% real confidence):").grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Spinbox(body, from_=50, to=99.9, increment=1, textvariable=verify, width=8).grid(row=2, column=1, padx=(12, 0))
+        buttons = ttk.Frame(body)
+        buttons.grid(row=3, column=0, columnspan=2, sticky="e", pady=(14, 0))
+
+        def save():
+            try:
+                reject_value = float(reject.get())
+                verify_value = float(verify.get())
+            except ValueError:
+                messagebox.showerror("AI photo thresholds", "Enter numbers between 50 and 99.9.", parent=window)
+                return
+            if not (50 <= reject_value <= 99.9 and 50 <= verify_value <= 99.9):
+                messagebox.showerror("AI photo thresholds", "Values must be between 50 and 99.9.", parent=window)
+                return
+            window.destroy()
+            self.set_status("Saving AI photo thresholds...", PALETTE["accent"])
+
+            def work():
+                try:
+                    saved = self.account_admin.set_ai_settings(reject_value, verify_value)
+                    self.after(0, lambda: self.set_status(
+                        f"AI thresholds saved: reject at {saved['rejectAiPercent']}% AI, "
+                        f"verify at {saved['verifyRealPercent']}% real. Applies to new uploads.", "#46705b",
+                    ))
+                except Exception as error:
+                    self.after(0, lambda message=str(error): messagebox.showerror("Could not save thresholds", message))
+
+            threading.Thread(target=work, daemon=True).start()
+
+        ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right")
+        ttk.Button(buttons, text="Save", command=save).pack(side="right", padx=(0, 8))
 
     def build_rejected_account_queue(self, parent):
         parent.columnconfigure(0, weight=1)
@@ -857,15 +1029,15 @@ class App(tk.Tk):
         return self.suggested_rows.get(selection[0]) if selection else None
 
     def select_suggested_artist(self, _event=None):
-        account = self.selected_suggested_artist()
-        enabled = bool(account) and bool(self.account_admin)
+        enabled = bool(self.selected_suggested_artist()) and bool(self.account_admin)
         state = "normal" if enabled else "disabled"
-        for button in (self.suggested_review_button, self.suggested_approve_button):
+        for button in (
+            self.suggested_review_button,
+            self.suggested_approve_button,
+            self.suggested_reject_button,
+            self.suggested_delete_button,
+        ):
             button.config(state=state)
-        is_approved = enabled and account.get("status") == "APPROVED"
-        self.suggested_approve_button.config(text="Approve held work" if is_approved else "Approve as AI-Free verified")
-        self.suggested_reject_button.config(state="disabled" if is_approved else state)
-        self.suggested_delete_button.config(state="disabled" if is_approved else state)
 
     def delete_selected_suggested_account(self):
         account = self.selected_suggested_artist()
@@ -940,8 +1112,8 @@ class App(tk.Tk):
         )
         social_text.config(state="disabled")
         social_text.grid(row=social_row, column=1, sticky="ew", pady=4)
-        photos = len(account.get("galleryImageIds", [])) + bool(account.get("profileImageId"))
-        ttk.Label(body, text=f"Uploaded items: {photos}").grid(
+        photos = len(account.get("galleryImageIds", [])) + bool(account.get("profileImageId")) + len(account.get("flaggedImageIds", []))
+        ttk.Label(body, text=f"Uploaded photos: {photos}" + self.ai_review_summary(account), wraplength=520, justify="left").grid(
             row=social_row + 1, column=1, sticky="w", pady=(8, 0),
         )
         dialog_actions = ttk.Frame(body)
@@ -949,8 +1121,8 @@ class App(tk.Tk):
         ttk.Button(dialog_actions, text="Close", command=window.destroy).pack(side="right")
         if photos:
             ttk.Button(
-                dialog_actions, text="Open submitted work",
-                command=lambda: self.open_suggested_photos(account),
+                dialog_actions, text="Review submitted media",
+                command=lambda: self.open_suggested_photos(account, window),
             ).pack(side="right", padx=(0, 8))
         body.columnconfigure(1, weight=1)
 
@@ -964,52 +1136,365 @@ class App(tk.Tk):
         text.config(state="disabled")
         text.grid(row=row, column=1, sticky="ew", pady=4)
 
-    def open_suggested_photos(self, account):
-        images = []
-        if account.get("profileImageId"):
-            images.append(account["profileImageId"])
-        images.extend(account.get("galleryImageIds", []))
-        if account.get("status") == "APPROVED":
-            images = [image_id for image_id in images if image_id in account.get("heldImageIds", [])]
-        if not images:
+    @staticmethod
+    def ai_file_tag(account, image_id):
+        check = (account.get("imageChecks") or {}).get(image_id) or {}
+        probability = check.get("aiProbability")
+        media_type = (account.get("mediaTypes") or {}).get(image_id)
+        tag = media_type + "-manual" if media_type else "ai-credentials" if check.get("credential") and probability is None else "unchecked" if probability is None else f"ai{round(probability * 100)}pct"
+        return "rejected-" + tag if image_id in account.get("flaggedImageIds", []) else tag
+
+    @staticmethod
+    def ai_score_label(account, image_id):
+        media_type = (account.get("mediaTypes") or {}).get(image_id)
+        if media_type:
+            held = " - HELD, not public yet" if image_id in account.get("heldImageIds", []) else ""
+            return f"{media_type.capitalize()} - manual review only, not AI-checked{held}"
+        check = (account.get("imageChecks") or {}).get(image_id)
+        if not check:
+            return "not checked"
+        credential = check.get("credential")
+        if credential:
+            decision = {"AI_GENERATED": "auto-rejected", "NEEDS_REVIEW": "needs review"}.get(check.get("verdict"), "")
+            held = " - HELD, not public yet" if image_id in account.get("heldImageIds", []) else ""
+            probability = check.get("aiProbability")
+            score = "" if probability is None else f" | AI {probability * 100:.1f}%"
+            return f"{credential}{score} ({decision}){held}"
+        probability = check.get("aiProbability")
+        if probability is None:
+            return "not checked"
+        verdicts = {"AI_FREE": "auto-verified", "AI_GENERATED": "auto-rejected", "NEEDS_REVIEW": "needs review"}
+        held = " - HELD, not public yet" if image_id in account.get("heldImageIds", []) else ""
+        return (
+            f"AI {probability * 100:.1f}% / Real {(1 - probability) * 100:.1f}% "
+            f"({verdicts.get(check.get('verdict'), check.get('verdict', ''))}){held}"
+        )
+
+    def ai_review_summary(self, account):
+        lines = []
+        profile_id = account.get("profileImageId")
+        if profile_id:
+            lines.append(f"Profile photo: {self.ai_score_label(account, profile_id)}")
+        for index, image_id in enumerate(account.get("galleryImageIds", []), start=1):
+            lines.append(f"Portfolio item {index}: {self.ai_score_label(account, image_id)}")
+        for index, image_id in enumerate(account.get("flaggedImageIds", []), start=1):
+            lines.append(f"Rejected as AI {index}: {self.ai_score_label(account, image_id)}")
+        reasons = {
+            "AI_PHOTO_REJECTED": "Account under review: an AI-generated photo was rejected.",
+            "PHOTO_NEEDS_REVIEW": "Account under review: a new photo needs a manual check.",
+        }
+        reason = reasons.get(account.get("reviewReason"))
+        if reason:
+            lines.insert(0, reason)
+        if account.get("aiFreeVerified"):
+            lines.insert(0, "Page verified AI-free: every photo passed the AI check.")
+        return ("\n" + "\n".join(lines)) if lines else ""
+
+    def open_suggested_photos(self, account, parent=None):
+        self.open_review_gallery(account, parent)
+
+    MEDIA_EXTENSIONS = {
+        "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+        "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov", "text/plain": ".txt",
+    }
+    GALLERY_COLUMNS = 4
+    GALLERY_THUMB = 210
+
+    @staticmethod
+    def review_items(account):
+        items = []
+        types = account.get("mediaTypes") or {}
+        profile_id = account.get("profileImageId")
+        if profile_id:
+            items.append((profile_id, "Profile photo", "image", "profile"))
+        for index, image_id in enumerate(account.get("galleryImageIds", []), start=1):
+            kind = types.get(image_id, "image")
+            items.append((image_id, f"Portfolio {index} - {kind}", kind, "portfolio"))
+        for index, image_id in enumerate(account.get("flaggedImageIds", []), start=1):
+            items.append((image_id, f"Rejected as AI {index}", "image", "flagged"))
+        return items
+
+    def open_review_gallery(self, account, parent=None):
+        items = self.review_items(account)
+        if not items:
+            messagebox.showinfo("No media", "This account has not uploaded anything yet.", parent=parent or self)
             return
-        self.set_status("Downloading private submission work...", PALETTE["accent"])
+        self.set_status("Loading submitted media...", PALETTE["accent"])
 
         def work():
-            temporary_dir = tempfile.TemporaryDirectory(prefix="mankind-minds-review-")
-            paths = []
-            try:
-                extensions = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
-                              "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
-                              "text/plain": ".txt"}
-                for index, image_id in enumerate(images, start=1):
-                    content, content_type = self.account_admin.download_image(account["id"], image_id)
-                    path = os.path.join(temporary_dir.name, f"submission-{index}{extensions[content_type]}")
-                    with open(path, "wb") as image_file:
-                        image_file.write(content)
-                    paths.append(path)
-                self.after(0, lambda: self.open_review_image_files(temporary_dir, paths))
-            except Exception as error:
-                temporary_dir.cleanup()
-                self.after(0, lambda message=str(error): messagebox.showerror("Could not open submitted work", message))
-                self.after(0, lambda: self.set_status("Could not load submitted work.", PALETTE["accent"]))
+            downloaded = {}
+            for image_id, _label, _kind, _role in items:
+                try:
+                    downloaded[image_id] = self.account_admin.download_image(account["id"], image_id)
+                except Exception as error:
+                    downloaded[image_id] = str(error)
+            self.after(0, lambda: self.build_review_gallery(account, items, downloaded, parent))
 
         threading.Thread(target=work, daemon=True).start()
 
-    def open_review_image_files(self, temporary_dir, paths):
+    def build_review_gallery(self, account, items, downloaded, parent):
+        self.set_status("Submitted media loaded.", "#46705b")
+        window = tk.Toplevel(self)
+        window.title("Review media - " + (account.get("displayName") or account.get("email") or "creator"))
+        window.geometry("1020x740")
+        window.transient(parent or self)
+        window.grab_set()
+        window.configure(background=PALETTE["paper"])
+
+        def close():
+            window.destroy()
+            if parent is not None:
+                try:
+                    parent.grab_set()
+                except tk.TclError:
+                    pass
+
+        window.protocol("WM_DELETE_WINDOW", close)
+        header = ttk.Frame(window, padding=(16, 12, 16, 4))
+        header.pack(fill="x")
+        ttk.Label(header, text=account.get("displayName") or account.get("email", ""), style="Section.TLabel").pack(anchor="w")
+        summary = "\n".join(
+            line for line in self.ai_review_summary(account).strip().splitlines()
+            if not line.startswith(("Profile photo:", "Portfolio item", "Rejected as AI"))
+        )
+        if summary:
+            ttk.Label(header, text=summary, style="Muted.TLabel", wraplength=960, justify="left").pack(anchor="w", pady=(4, 0))
+        ttk.Button(header, text="Close", command=close).pack(anchor="e")
+
+        outer = ttk.Frame(window)
+        outer.pack(fill="both", expand=True, padx=16, pady=(4, 16))
+        canvas = tk.Canvas(outer, background=PALETTE["paper"], highlightthickness=0)
+        scrollbar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        grid = ttk.Frame(canvas)
+        canvas.create_window((0, 0), window=grid, anchor="nw")
+        grid.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        window.bind("<MouseWheel>", lambda event: canvas.yview_scroll(-1 * (event.delta // 120), "units"))
+
+        cards = {}
+
+        def relayout():
+            for position, card in enumerate(cards.values()):
+                card.grid(row=position // self.GALLERY_COLUMNS, column=position % self.GALLERY_COLUMNS,
+                          padx=8, pady=8, sticky="n")
+
+        def remove_card(image_id):
+            card = cards.pop(image_id, None)
+            if card:
+                card.destroy()
+            relayout()
+            if not cards:
+                close()
+
+        for image_id, label, kind, role in items:
+            cards[image_id] = self.build_review_card(
+                grid, window, account, image_id, label, kind, role, downloaded[image_id], remove_card,
+            )
+        relayout()
+
+    def build_review_card(self, grid, window, account, image_id, label, kind, role, downloaded, remove_card):
+        size = self.GALLERY_THUMB
+        card = tk.Frame(grid, background=PALETTE["panel"], highlightbackground=PALETTE["line"], highlightthickness=1)
+        tk.Label(card, text=label, background=PALETTE["panel"], foreground=PALETTE["ink"],
+                 font=("Segoe UI", 10, "bold")).pack(anchor="w", padx=8, pady=(8, 4))
+        thumb = tk.Frame(card, width=size, height=size, background="#111111")
+        thumb.pack(padx=8)
+        thumb.pack_propagate(False)
+        content, content_type = (downloaded if isinstance(downloaded, tuple) else (None, None))
+        if content is None:
+            tk.Label(thumb, text="Could not load\n" + str(downloaded)[:120], background="#111111",
+                     foreground="#ffffff", wraplength=size - 16, justify="center").pack(fill="both", expand=True)
+        elif content_type == "text/plain":
+            text = tk.Text(thumb, wrap="word", font=("Georgia", 9), relief="flat", background="#fbfaf7",
+                           foreground=PALETTE["ink"], padx=8, pady=8, cursor="hand2")
+            excerpt = content.decode("utf-8", "replace")
+            text.insert("1.0", excerpt[:700] + ("..." if len(excerpt) > 700 else ""))
+            text.config(state="disabled")
+            text.pack(fill="both", expand=True)
+            text.bind("<Button-1>", lambda _e: self.view_review_media(window, content, content_type, label))
+        elif content_type.startswith("video/"):
+            play = tk.Label(thumb, text="\u25b6\nVideo", background="#111111", foreground="#ffffff",
+                            font=("Segoe UI", 22), cursor="hand2")
+            play.pack(fill="both", expand=True)
+            play.bind("<Button-1>", lambda _e: self.view_review_media(window, content, content_type, label))
+        else:
+            thumbnail = self.make_thumbnail(content, size)
+            if thumbnail is None:
+                tk.Label(thumb, text="Image\n(install Pillow for previews)", background="#111111",
+                         foreground="#ffffff").pack(fill="both", expand=True)
+            else:
+                picture = tk.Label(thumb, image=thumbnail, background="#111111", cursor="hand2")
+                picture.image = thumbnail
+                picture.pack(fill="both", expand=True)
+                picture.bind("<Button-1>", lambda _e: self.view_review_media(window, content, content_type, label))
+
+        held = image_id in account.get("heldImageIds", [])
+        if role == "flagged":
+            state, colour = "Rejected as AI - not public", PALETTE["accent"]
+        elif held:
+            state, colour = "Waiting for review - not public", PALETTE["accent"]
+        else:
+            state, colour = "Approved - live", "#46705b"
+        status = tk.Label(card, text=state, background=PALETTE["panel"], foreground=colour, font=("Segoe UI", 9, "bold"))
+        status.pack(anchor="w", padx=8, pady=(6, 0))
+        tk.Label(card, text=self.ai_score_label(account, image_id), background=PALETTE["panel"],
+                 foreground=PALETTE["muted"], wraplength=size, justify="left", font=("Segoe UI", 8)).pack(anchor="w", padx=8)
+
+        buttons = ttk.Frame(card)
+        buttons.pack(fill="x", padx=8, pady=8)
+        if content is not None:
+            verb = "Play" if content_type.startswith("video/") else "Read" if content_type == "text/plain" else "View"
+            ttk.Button(buttons, text=verb, width=6,
+                       command=lambda: self.view_review_media(window, content, content_type, label)).pack(side="left")
+        if role != "flagged":
+            approve = ttk.Button(buttons, text="Approve", width=8)
+            if held:
+                approve.config(command=lambda: self.approve_review_item(
+                    window, account, image_id, label, status, approve))
+                approve.pack(side="left", padx=(6, 0))
+            ttk.Button(buttons, text="Deny", width=6,
+                       command=lambda: self.deny_review_item(window, account, image_id, label, remove_card)
+                       ).pack(side="left", padx=(6, 0))
+        return card
+
+    @staticmethod
+    def make_thumbnail(content, size):
+        if Image is None:
+            return None
         try:
-            for path in paths:
-                os.startfile(path)
+            picture = ImageOps.exif_transpose(Image.open(io.BytesIO(content)))
+            return ImageTk.PhotoImage(ImageOps.fit(picture.convert("RGB"), (size, size)))
+        except Exception:
+            return None
+
+    def view_review_media(self, window, content, content_type, label):
+        if content_type == "text/plain":
+            viewer = tk.Toplevel(window)
+            viewer.title(label)
+            viewer.geometry("720x560")
+            text = tk.Text(viewer, wrap="word", font=("Georgia", 12), padx=16, pady=16)
+            scrollbar = ttk.Scrollbar(viewer, orient="vertical", command=text.yview)
+            text.configure(yscrollcommand=scrollbar.set)
+            text.insert("1.0", content.decode("utf-8", "replace"))
+            text.config(state="disabled")
+            scrollbar.pack(side="right", fill="y")
+            text.pack(fill="both", expand=True)
+            return
+        if content_type.startswith("image/") and Image is not None:
+            try:
+                picture = ImageOps.exif_transpose(Image.open(io.BytesIO(content))).convert("RGB")
+                picture.thumbnail((min(1100, self.winfo_screenwidth() - 120), min(800, self.winfo_screenheight() - 160)))
+                viewer = tk.Toplevel(window)
+                viewer.title(label)
+                photo = ImageTk.PhotoImage(picture)
+                holder = tk.Label(viewer, image=photo)
+                holder.image = photo
+                holder.pack()
+                return
+            except Exception:
+                pass
+        temporary_dir = tempfile.TemporaryDirectory(prefix="mankind-minds-review-")
+        path = os.path.join(temporary_dir.name, "submission" + self.MEDIA_EXTENSIONS.get(content_type, ""))
+        with open(path, "wb") as media_file:
+            media_file.write(content)
+        try:
+            os.startfile(path)
         except OSError as error:
             temporary_dir.cleanup()
-            messagebox.showerror("Could not open submitted work", str(error))
-            self.set_status("Could not open submitted work.", PALETTE["accent"])
+            messagebox.showerror("Could not open media", str(error), parent=window)
             return
         self.temporary_photo_dirs.append(temporary_dir)
-        self.set_status(
-            "Submitted work opened. Temporary review files will be removed when the staff app closes.",
-            "#46705b",
+
+    def run_review_action(self, window, title, action, on_success):
+        self.set_status(title + "...", PALETTE["accent"])
+
+        def work():
+            try:
+                action()
+            except Exception as error:
+                detail = str(error).strip() or "The account service returned an unspecified error."
+                self.after(0, lambda: self.set_status(title + " failed.", PALETTE["accent"]))
+                self.after(0, lambda: messagebox.showerror(title + " failed", detail, parent=window))
+                return
+            self.after(0, on_success)
+            self.after(0, lambda: self.load_account_admin(silent=True))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def approve_review_item(self, window, account, image_id, label, status_label, approve_button):
+        if not messagebox.askyesno(
+            "Approve", f"Approve this item ({label})? It will become visible on the member's profile and they will be emailed.",
+            parent=window,
+        ):
+            return
+
+        def done():
+            status_label.config(text="Approved - live", foreground="#46705b")
+            approve_button.destroy()
+            self.set_status("Item approved and the member was emailed.", "#46705b")
+
+        self.run_review_action(window, "Approve item", lambda: self.account_admin.approve_image(account["id"], image_id), done)
+
+    def deny_review_item(self, window, account, image_id, label, remove_card):
+        reason = self.ask_reason(
+            window, "Deny item",
+            f"Deny and remove this item ({label}). The member will receive an email with the reason below:",
         )
+        if reason is None:
+            return
+
+        def done():
+            remove_card(image_id)
+            self.set_status("Item denied and the member was emailed.", "#46705b")
+
+        self.run_review_action(
+            window, "Deny item", lambda: self.account_admin.reject_image(account["id"], image_id, reason), done,
+        )
+
+    def ask_reason(self, parent, title, prompt, required=True):
+        result = {"value": None}
+        dialog = tk.Toplevel(parent)
+        dialog.title(title)
+        dialog.transient(parent)
+        dialog.grab_set()
+        body = ttk.Frame(dialog, padding=16)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=prompt, wraplength=420, justify="left").pack(anchor="w")
+        text = tk.Text(body, width=54, height=6, wrap="word", relief="solid", borderwidth=1)
+        text.pack(fill="both", expand=True, pady=8)
+        text.focus_set()
+        counter = ttk.Label(body, text="0 / 1000", style="Muted.TLabel")
+        counter.pack(anchor="w")
+
+        def update_counter(_event=None):
+            counter.config(text=f"{len(text.get('1.0', 'end').strip())} / 1000")
+
+        text.bind("<KeyRelease>", update_counter)
+
+        def submit():
+            reason = text.get("1.0", "end").strip()
+            if required and not reason:
+                messagebox.showwarning(title, "Enter a reason so the member knows why.", parent=dialog)
+                return
+            if len(reason) > 1000:
+                messagebox.showwarning(title, "The reason must be 1000 characters or fewer.", parent=dialog)
+                return
+            result["value"] = reason
+            dialog.destroy()
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(10, 0))
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        ttk.Button(buttons, text="Send and deny", command=submit).pack(side="right", padx=(0, 8))
+        self.wait_window(dialog)
+        if parent is not self:
+            try:
+                parent.grab_set()
+            except tk.TclError:
+                pass
+        return result["value"]
 
     def set_selected_suggested_status(self, status):
         account = self.selected_suggested_artist()
@@ -1017,21 +1502,25 @@ class App(tk.Tk):
             return
         approving = status == "APPROVED"
         title = "Approve creator" if approving else "Reject creator request"
-        message = (
-            f"Release all held work for {account.get('displayName', 'this creator')}? Review each item first."
-            if approving and account.get("status") == "APPROVED"
-            else
-            f"Approve {account.get('displayName', 'this creator')} as AI-Free verified? "
-            "Their profile will become public in Verified Creators, and they will receive an acceptance email "
-            "with their page link and downloadable QR code."
-            if approving
-            else f"Reject {account.get('displayName', 'this creator')}? They will receive an automatic rejection email."
-        )
-        if not messagebox.askyesno(title, message):
-            return
+        reason = None
+        if approving:
+            if not messagebox.askyesno(
+                title,
+                f"Approve {account.get('displayName', 'this creator')} as AI-Free verified? "
+                "Their profile will become public in Verified Creators, and they will receive an acceptance email "
+                "with their page link and downloadable QR code.",
+            ):
+                return
+        else:
+            reason = self.ask_reason(
+                self, title,
+                f"Reject {account.get('displayName', 'this creator')}? They will receive an email including this reason:",
+            )
+            if reason is None:
+                return
         self.account_admin_action(
             title,
-            lambda: self.account_admin.set_status(account["id"], status),
+            lambda: self.account_admin.set_status(account["id"], status, reason),
             "Creator approved as AI-Free verified. The acceptance email and custom QR code were sent."
             if approving else "Creator request rejected and rejection email sent.",
             on_success=lambda: messagebox.showinfo(
@@ -1065,6 +1554,7 @@ class App(tk.Tk):
         for button in (self.account_upload_profile_button, self.account_upload_gallery_button):
             button.config(state=state)
         self.account_delete_photo_button.config(state="disabled")
+        self.account_view_media_button.config(state=state)
         self.account_photo_tree.delete(*self.account_photo_tree.get_children())
         account = self.selected_account()
         self.account_detail_text.config(state="normal")
@@ -1099,9 +1589,11 @@ class App(tk.Tk):
             self.account_detail_text.insert("1.0", details.strip())
             profile_image_id = account.get("profileImageId")
             if profile_image_id:
-                self.account_photo_tree.insert("", "end", iid=profile_image_id, values=("Profile", profile_image_id))
+                self.account_photo_tree.insert("", "end", iid=profile_image_id, values=("Profile - " + self.ai_score_label(account, profile_image_id), profile_image_id))
             for image_id in account.get("galleryImageIds", []):
-                self.account_photo_tree.insert("", "end", iid=image_id, values=("Gallery", image_id))
+                self.account_photo_tree.insert("", "end", iid=image_id, values=("Portfolio - " + self.ai_score_label(account, image_id), image_id))
+            for image_id in account.get("flaggedImageIds", []):
+                self.account_photo_tree.insert("", "end", iid=image_id, values=("Rejected (AI) - " + self.ai_score_label(account, image_id), image_id))
         self.account_detail_text.config(state="disabled")
 
     def select_account_photo(self, _event=None):
@@ -1139,14 +1631,15 @@ class App(tk.Tk):
             if not account_id:
                 continue
             self.account_rows[account_id] = account
-            if account.get("status") == "PENDING" or (account.get("status") == "APPROVED" and account.get("heldImageIds")):
+            held = account.get("status") == "APPROVED" and bool(account.get("heldImageIds"))
+            if account.get("status") in ("PENDING", "UNDER_REVIEW") or held:
                 self.suggested_rows[account_id] = account
                 self.suggested_artist_tree.insert(
                     "",
                     "end",
                     iid=account_id,
                     values=(
-                        account.get("displayName", "") + (" (held work)" if account.get("status") == "APPROVED" else ""),
+                        account.get("displayName", ""),
                         account.get("category", ""),
                         account.get("email", ""),
                         len(account.get("galleryImageIds", [])) + bool(account.get("profileImageId")),
@@ -1183,8 +1676,24 @@ class App(tk.Tk):
         self.select_account()
         self.select_suggested_artist()
         self.select_rejected_artist()
-        pending_count = sum(1 for account in rows if account.get("status") == "PENDING"
-                            or (account.get("status") == "APPROVED" and account.get("heldImageIds")))
+        for account_id, account in self.suggested_rows.items():
+            checks = [c for c in (account.get("imageChecks") or {}).values() if c.get("aiProbability") is not None]
+            if account.get("status") == "UNDER_REVIEW":
+                review = "UNDER REVIEW"
+            elif account.get("heldImageIds"):
+                review = f"{len(account['heldImageIds'])} new item(s) held"
+            elif any(c.get("verdict") == "NEEDS_REVIEW" for c in checks):
+                review = "Needs photo check"
+            else:
+                review = "AI-free page" if account.get("aiFreeVerified") else ""
+            if checks:
+                review = (review + " | " if review else "") + f"max AI {max(c['aiProbability'] for c in checks) * 100:.0f}%"
+            self.suggested_artist_tree.set(account_id, "review", review)
+        pending_count = sum(
+            1 for account in rows
+            if account.get("status") in ("PENDING", "UNDER_REVIEW")
+            or (account.get("status") == "APPROVED" and account.get("heldImageIds"))
+        )
         rejected_count = len(self.rejected_rows)
         approved_count = sum(1 for account in rows if account.get("status") == "APPROVED")
         self.set_status(
@@ -1423,7 +1932,8 @@ class App(tk.Tk):
                 self.after(0, lambda: self.set_status(f"{title} failed.", PALETTE["accent"]))
                 self.after(0, lambda: messagebox.showerror(
                     f"{title} failed",
-                    f"The creator's status was not confirmed.\n\n{detail}",
+                    (f"The email could not be sent.\n\n{detail}" if title == "Send invite"
+                     else f"The creator's status was not confirmed.\n\n{detail}"),
                 ))
 
         threading.Thread(target=work, daemon=True).start()
@@ -1568,8 +2078,11 @@ class App(tk.Tk):
         if not account:
             return
         file_path = filedialog.askopenfilename(
-            title="Choose member photo",
-            filetypes=(("Images", "*.jpg *.jpeg *.png *.webp"), ("All files", "*.*")),
+            title="Choose member photo or portfolio item",
+            filetypes=(
+                ("Portfolio items", "*.jpg *.jpeg *.png *.webp *.mp4 *.mov *.webm *.txt *.docx"),
+                ("All files", "*.*"),
+            ),
         )
         if not file_path:
             return
@@ -1662,11 +2175,64 @@ class App(tk.Tk):
         ttk.Label(
             body,
             text="After sign-in, the creator must verify an email address they control and choose a new password. "
-                 "Their profile stays hidden from the public until that claim is complete.",
+                 "The linked account profile stays private until the claim is complete; any existing published "
+                 "legacy portfolio remains visible.",
             style="Muted.TLabel",
             wraplength=480,
         ).pack(anchor="w", pady=(12, 0))
-        ttk.Button(body, text="Close", command=window.destroy).pack(anchor="e", pady=(16, 0))
+        ttk.Label(body, text="Send these details to the creator", style="Section.TLabel").pack(anchor="w", pady=(16, 4))
+        ttk.Label(
+            body,
+            text="Check the address carefully: this email contains the temporary password.",
+            style="Muted.TLabel",
+            wraplength=480,
+        ).pack(anchor="w")
+        send_row = ttk.Frame(body)
+        send_row.pack(fill="x", pady=(8, 0))
+        recipient = ttk.Entry(send_row, width=36)
+        recipient.pack(side="left", fill="x", expand=True)
+
+        def send_email():
+            email = recipient.get().strip()
+            if len(email) > 254 or not re.fullmatch(r'[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+', email):
+                messagebox.showerror("Send claim email", "Enter a valid email address.", parent=window)
+                return
+            if not messagebox.askyesno(
+                "Confirm recipient",
+                f"Send the temporary login and password to {email}?\n\n"
+                "Anyone with these details can claim this account. Make sure the address belongs to the creator.",
+                parent=window,
+            ):
+                return
+            send_button.config(state="disabled")
+            close_button.config(state="disabled")
+
+            def work():
+                try:
+                    self.account_admin.email_claim_credentials(account["id"], email, credentials)
+                except Exception as error:
+                    def failed(detail=str(error)):
+                        if window.winfo_exists():
+                            send_button.config(state="normal")
+                            close_button.config(state="normal")
+                            messagebox.showerror("Claim email failed", detail, parent=window)
+                    self.after(0, failed)
+                    return
+
+                def sent():
+                    if window.winfo_exists():
+                        send_button.config(state="normal")
+                        close_button.config(state="normal")
+                        messagebox.showinfo("Claim email sent", f"Claim details sent to {email}.", parent=window)
+                self.after(0, sent)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        send_button = ttk.Button(send_row, text="Send email", command=send_email)
+        send_button.pack(side="left", padx=(8, 0))
+        close_button = ttk.Button(body, text="Close", command=window.destroy)
+        close_button.pack(anchor="e", pady=(16, 0))
+        window.protocol("WM_DELETE_WINDOW", lambda: window.destroy() if str(close_button["state"]) != "disabled" else None)
 
     def delete_selected_account(self):
         account = self.selected_account()

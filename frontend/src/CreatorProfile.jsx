@@ -4,10 +4,11 @@ import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { API_URL, resolveCreatorImageUrl, resolveSafeExternalUrl } from "./apiConfig";
 import "./index.css";
+import "./PortfolioMedia.css";
 
 const TATTOO_GALLERY_PAGE_SIZE = 9;
 
-function TextTile({ url, name }) {
+function TextTile({ url, label, onOpen }) {
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
@@ -26,7 +27,11 @@ function TextTile({ url, name }) {
       });
     return () => controller.abort();
   }, [url]);
-  return <a className="creator-gallery-text" href={resolveCreatorImageUrl(url)} target="_blank" rel="noopener noreferrer" aria-label={`Read ${name}'s writing`}>{error || text || "Loading text…"}</a>;
+  return (
+    <button type="button" className="creator-gallery-text" aria-label={label} disabled={Boolean(error) || !text} onClick={() => onOpen(text)}>
+      {error || text || "Loading text…"}
+    </button>
+  );
 }
 
 function CreatorProfile() {
@@ -38,6 +43,7 @@ function CreatorProfile() {
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [visibleCount, setVisibleCount] = useState(TATTOO_GALLERY_PAGE_SIZE);
   const [selectedImage, setSelectedImage] = useState(null);
+  const [selectedText, setSelectedText] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -119,8 +125,9 @@ function CreatorProfile() {
     <div>
       <SiteHeader />
 
+      <div className="profile-page-body">
       {/* Top Back Navigation Bar */}
-      <div style={{ maxWidth: "900px", margin: "24px auto 0", padding: "0 20px" }}>
+      <div style={{ maxWidth: "900px", margin: "0 auto", padding: "24px 20px 0" }}>
         <Link
           to="/"
           className="button"
@@ -238,6 +245,7 @@ function CreatorProfile() {
           )}
         </div>
       </section>
+      </div>
 
       {profileSections.map((section, idx) => (
         <section className="section" key={idx}>
@@ -269,9 +277,13 @@ function CreatorProfile() {
                 onClick={item.type === "image" ? () => setSelectedImage(item.url) : undefined}
                 style={item.type === "image" ? { cursor: "pointer" } : undefined}
               >
-                {item.type === "video" ? <video src={resolveCreatorImageUrl(item.url)} controls preload="metadata" playsInline aria-label={`${creator.name} video`} />
-                  : item.type === "text" ? <TextTile url={item.url} name={creator.name} />
-                  : <img src={resolveCreatorImageUrl(item.url)} alt={`${creator.name} work`} loading="lazy" />}
+                {item.type === "video" ? (
+                  <video src={resolveCreatorImageUrl(item.url)} controls preload="metadata" playsInline aria-label={`${creator.name} video`} />
+                ) : item.type === "text" ? (
+                  <TextTile url={item.url} label={`Read ${creator.name}'s writing`} onOpen={setSelectedText} />
+                ) : (
+                  <img src={resolveCreatorImageUrl(item.url)} alt={`${creator.name} work`} loading="lazy" />
+                )}
               </div>
             ))}
           </div>
@@ -287,6 +299,15 @@ function CreatorProfile() {
             </div>
           )}
         </section>
+      )}
+
+      {selectedText !== null && (
+        <div className="portfolio-text-modal" onClick={() => setSelectedText(null)}>
+          <div className="portfolio-text-modal-card" role="dialog" aria-label="Portfolio text" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="portfolio-text-modal-close" onClick={() => setSelectedText(null)} aria-label="Close text">×</button>
+            {selectedText}
+          </div>
+        </div>
       )}
 
       {/* Image Lightbox Modal */}
