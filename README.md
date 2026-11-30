@@ -29,7 +29,8 @@ from approved creator accounts, excluding items held for review. Creators can
 add optional public search tags to each item before upload and edit them later.
 Open **Discover** to filter by Art, Writing, Videos or Tattoos. The Tattoos
 collection also includes the published galleries of existing tattoo artists.
-Signed-in users can create private boards and save available works to them.
+Signed-in users can create private boards and choose one or more boards when
+saving available works.
 Colour filtering samples images in the browser and gives approximate matches;
 videos and writing are excluded.
 Visitors can register with their name, email and password to save boards.

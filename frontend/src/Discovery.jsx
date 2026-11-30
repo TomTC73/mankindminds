@@ -72,12 +72,15 @@ export default function Discovery() {
   const [boardName, setBoardName] = useState("");
   const [boardError, setBoardError] = useState("");
   const [boardBusy, setBoardBusy] = useState(false);
+  const [boardsLoading, setBoardsLoading] = useState(false);
+  const [saveImage, setSaveImage] = useState(null);
   const view = searchParams.get("view") === "boards" ? "board" : "discover";
   const requestedCategory = searchParams.get("category");
   const category = Object.hasOwn(CATEGORIES, requestedCategory) ? requestedCategory : "";
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const categoryControl = useRef(null);
   const discoverButton = useRef(null);
+  const saveDialog = useRef(null);
   const [query, setQuery] = useState("");
   const [colour, setColour] = useState("");
   const [colourResults, setColourResults] = useState({});
@@ -148,7 +151,12 @@ export default function Discovery() {
     setBoards([]);
     setBoardId("");
     setBoardError("");
-    if (!account || previewOnly) return () => { active = false; };
+    if (!account || previewOnly) {
+      setBoardsLoading(false);
+      setSaveImage(null);
+      return () => { active = false; };
+    }
+    setBoardsLoading(true);
     request("/discovery/boards")
       .then((result) => {
         if (active) {
@@ -156,9 +164,28 @@ export default function Discovery() {
           setBoardId(result[0]?.id || "");
         }
       })
-      .catch((error) => { if (active) setBoardError(error.message); });
+      .catch((error) => { if (active) setBoardError(error.message); })
+      .finally(() => { if (active) setBoardsLoading(false); });
     return () => { active = false; };
   }, [account?.id, previewOnly, request]);
+
+  useEffect(() => {
+    const dialog = saveDialog.current;
+    if (saveImage && !dialog.open) dialog.showModal();
+    else if (!saveImage && dialog.open) dialog.close();
+  }, [saveImage]);
+
+  useEffect(() => {
+    if (!saveImage) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape" && saveDialog.current.open) {
+        event.preventDefault();
+        saveDialog.current.close();
+      }
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [saveImage]);
 
   useEffect(() => {
     if (!colour || !matching.length) {
@@ -249,9 +276,8 @@ export default function Discovery() {
     }
   }
 
-  async function toggleSave(ownerId, imageId, saved) {
-    if (!activeBoard) return;
-    await changeBoards(`/discovery/boards/${encodeURIComponent(activeBoard.id)}/images`,
+  async function toggleSave(targetBoardId, ownerId, imageId, saved) {
+    await changeBoards(`/discovery/boards/${encodeURIComponent(targetBoardId)}/images`,
       saved ? "DELETE" : "PUT", { accountId: ownerId, imageId });
   }
 
@@ -331,27 +357,39 @@ export default function Discovery() {
                 <p>Boards are unavailable in the read-only sample profile. Sign in to a real account to save photos.</p>
               ) : (
                 <>
+                  <div className="discovery-board-panel-heading">
+                    <div>
+                      <span className="discovery-board-kicker">YOUR COLLECTION</span>
+                      <h3>Make space for inspiration.</h3>
+                      <p>Collect the work you love, in a place that's just yours.</p>
+                    </div>
+                    <span className="discovery-board-private">
+                      <svg aria-hidden="true" viewBox="0 0 24 24" fill="none"><rect x="5" y="10" width="14" height="10" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /></svg>
+                      Private boards
+                    </span>
+                  </div>
                   <div className="discovery-board-controls">
                     {boards.length > 0 && (
-                      <>
+                      <div className="discovery-board-select">
                         <label>Board
                           <select value={boardId} onChange={(event) => setBoardId(event.target.value)}>
                             {boards.map((board) => <option key={board.id} value={board.id}>{board.name}</option>)}
                           </select>
                         </label>
-                        <button type="button" disabled={boardBusy} onClick={deleteBoard}>Delete board</button>
-                      </>
+                        <button className="discovery-board-delete" type="button" disabled={boardBusy} onClick={deleteBoard}>Delete board</button>
+                      </div>
                     )}
-                    <form onSubmit={createBoard}>
-                      <label htmlFor="board-name">New board</label>
-                      <input id="board-name" value={boardName} maxLength={60} onChange={(event) => setBoardName(event.target.value)} placeholder="e.g. Studio inspiration" required />
-                      <button type="submit" disabled={boardBusy}>Create</button>
+                    <form className="discovery-board-create" onSubmit={createBoard}>
+                      <label htmlFor="board-name">Create a new board</label>
+                      <div>
+                        <input id="board-name" value={boardName} maxLength={60} onChange={(event) => setBoardName(event.target.value)} placeholder="Give your board a name" required />
+                        <button type="submit" disabled={boardBusy}><span aria-hidden="true">+</span> Create</button>
+                      </div>
                     </form>
                   </div>
-                  <p>Your boards are private. Choose a board here, then save photos to it from Discover.</p>
                   {!feedLoading && !feedError && unavailable.map((key) => {
                     const [ownerId, imageId] = key.split(":");
-                    return <p key={key}>A saved photo is no longer available. <button type="button" disabled={boardBusy} onClick={() => toggleSave(ownerId, imageId, true)}>Remove</button></p>;
+                    return <p key={key}>A saved photo is no longer available. <button type="button" disabled={boardBusy} onClick={() => toggleSave(activeBoard.id, ownerId, imageId, true)}>Remove</button></p>;
                   })}
                 </>
               )}
@@ -363,16 +401,17 @@ export default function Discovery() {
           {feedLoading && <p className="discovery-status" role="status">Loading creative work…</p>}
           {colourLoading && <p className="discovery-status" role="status">Finding matching colours…</p>}
           {!colourLoading && colourErrors > 0 && <p className="discovery-error" role="alert">Colour could not be checked for {colourErrors} photo(s); they are excluded from this filter.</p>}
-          {!feedLoading && !feedError && !colourLoading && filtered.length === 0 && (
-            <div className="discovery-empty">
-              <h2>{view === "board" ? "Nothing saved here yet." : "No photos found."}</h2>
-              <p>{view === "board" ? "Choose a board and save work from Discover, or try a different search." : "Try another search or colour, or be one of the first creators to share your work."}</p>
+          {!feedLoading && !feedError && !colourLoading && filtered.length === 0 && (view !== "board" || (account && !previewOnly)) && (
+            <div className={`discovery-empty${view === "board" ? " discovery-board-empty" : ""}`}>
+              <h2>{view === "board" ? (query || colour ? "No matching work." : "A little space for big ideas.") : "No photos found."}</h2>
+              <p>{view === "board" ? (query || colour ? "Try a different search or colour to find saved work." : boards.length ? "When something catches your eye, save it here for later." : "Create a board above, then save work you love from Discover.") : "Try another search or colour, or be one of the first creators to share your work."}</p>
+              {view === "board" && !query && !colour && <button type="button" onClick={() => setView("discover")}>Explore work <span aria-hidden="true">→</span></button>}
             </div>
           )}
           {!colourLoading && (
             <div className="discovery-grid">
               {filtered.slice(0, visibleCount).flatMap((image, index) => {
-                const saved = activeBoard?.items.includes(imageKey(image));
+                const savedAnywhere = boards.some((board) => board.items.includes(imageKey(image)));
                 const text = textWorks[imageKey(image)];
                 const card = (
                   <article className="discovery-card" key={imageKey(image)}>
@@ -400,9 +439,12 @@ export default function Discovery() {
                     )}
                     <div className={`discovery-card-details${image.mediaType === "video" ? " discovery-card-details-video" : ""}`}>
                       <div><Link to={creatorPath(image)}>{image.creatorName || "Creator"}</Link><span>{image.category || "Creative work"}</span></div>
-                      {account && !previewOnly && activeBoard ? (
-                        <button type="button" disabled={boardBusy || (!saved && failedImages[imageKey(image)])} onClick={() => toggleSave(image.accountId, image.imageId, saved)} aria-label={`${saved ? "Remove from" : "Save to"} ${activeBoard.name}`}>
-                          {saved ? "Saved ✓" : "Save +"}
+                      {account && !previewOnly ? (
+                        <button type="button" disabled={boardBusy || Boolean(failedImages[imageKey(image)])} onClick={() => {
+                          setBoardError("");
+                          setSaveImage(image);
+                        }} aria-label={`${savedAnywhere ? "Manage saved boards for" : "Choose a board for"} work by ${image.creatorName || "a creator"}`}>
+                          {savedAnywhere ? "Saved ✓" : "Save +"}
                         </button>
                       ) : (
                         <button type="button" disabled={Boolean(failedImages[imageKey(image)])} onClick={() => setView("board")}>Save +</button>
@@ -419,6 +461,38 @@ export default function Discovery() {
           <p className="discovery-hint">Colour matches are approximate. Saving an image does not grant permission to reuse it.</p>
         </section>
       </main>
+      <dialog className="discovery-save-dialog" ref={saveDialog} onClose={() => setSaveImage(null)} aria-labelledby="discovery-save-title">
+        <div className="discovery-save-heading">
+          <div>
+            <span className="discovery-board-kicker">YOUR COLLECTION</span>
+            <h2 id="discovery-save-title">Save to a board</h2>
+            <p>Keep this work wherever it inspires you.</p>
+          </div>
+          <button type="button" className="discovery-save-close" onClick={() => saveDialog.current.close()} aria-label="Close">×</button>
+        </div>
+        {boardError && <p className="discovery-error" role="alert">{boardError}</p>}
+        {boardsLoading ? <p className="discovery-save-message" role="status">Loading your boards…</p> : boards.length ? (
+          <div className="discovery-save-list">
+            {boards.map((board) => {
+              const saved = saveImage && board.items.includes(imageKey(saveImage));
+              return (
+                <button key={board.id} type="button" disabled={boardBusy || !saveImage}
+                  onClick={() => toggleSave(board.id, saveImage.accountId, saveImage.imageId, saved)}
+                  aria-pressed={Boolean(saved)}>
+                  <span className="discovery-save-board-icon" aria-hidden="true">▦</span>
+                  <span className="discovery-save-board-name">{board.name}</span>
+                  <span className="discovery-save-action">{saved ? "Saved ✓" : "Save +"}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : !boardError && (
+          <div className="discovery-save-no-boards">
+            <p>Create a board first, then come back and save this work.</p>
+            <button type="button" onClick={() => { setSaveImage(null); setView("board"); }}>Create a board <span aria-hidden="true">→</span></button>
+          </div>
+        )}
+      </dialog>
       <Footer showAbout={false} />
     </div>
   );
