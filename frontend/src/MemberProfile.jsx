@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useParams } from "react-router-dom";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { API_URL } from "./apiConfig";
 import "./index.css";
@@ -38,10 +38,10 @@ function MemberProfile() {
 
   return (
     <div>
-      <Header />
+      <SiteHeader />
       <main className="member-profile-page">
         <div className="member-profile-shell">
-          <Link to="/certificates" className="member-profile-back">← All verified creators</Link>
+          <Link to="/" className="member-profile-back">← Back to discover</Link>
           {loading ? (
             <div className="member-profile-state" role="status">
               <span className="account-loading-mark" aria-hidden="true" />
@@ -52,12 +52,12 @@ function MemberProfile() {
               <p className="account-eyebrow">PROFILE UNAVAILABLE</p>
               <h1>We couldn’t open this creator profile.</h1>
               <p>{error}</p>
-              <Link to="/certificates" className="button">Explore verified creators</Link>
+              <Link to="/" className="button">Explore the collection</Link>
             </section>
           )}
         </div>
       </main>
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

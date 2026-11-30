@@ -21,6 +21,8 @@ import AccountPage from "./AccountPage";
 import { AccountProvider } from "./AccountContext";
 import AccountRequired from "./AccountRequired";
 import MemberProfile from "./MemberProfile";
+import About from "./About";
+import Discovery from "./Discovery";
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -39,7 +41,7 @@ function App() {
       <AnalyticsTracker />
       <AccountProvider>
        <Routes>
-        <Route path="/" element={<Navigate to="/tattoos" replace />} />
+        <Route path="/" element={<Discovery />} />
         <Route path="/tattoos" element={<Home />} />
         <Route path="/music" element={<Home />} />
         <Route path="/writing" element={<Home />} />
@@ -48,7 +50,7 @@ function App() {
         <Route path="/map" element={<MapPage />} />
         <Route path="/process" element={<Navigate to="/process/tattoos" replace />} />
         <Route path="/process/:section" element={<Process />} />
-        <Route path="/about" element={<Navigate to="/process/tattoos" replace />} />
+        <Route path="/about" element={<About />} />
         <Route path="/certificates" element={<VerifiedCreators />} />
         <Route path="/members/:id" element={<MemberProfile />} />
 

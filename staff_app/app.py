@@ -271,13 +271,13 @@ class AccountAdminClient:
             f"{urllib.parse.quote(image_id, safe='')}"
         )
         request = urllib.request.Request(url, method="GET")
-        request.add_header("Accept", "image/jpeg,image/png,image/webp")
+        request.add_header("Accept", "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,text/plain")
         request.add_header("Authorization", "Bearer " + self.token)
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 content_type = response.headers.get_content_type()
-                if content_type not in ("image/jpeg", "image/png", "image/webp"):
-                    raise RuntimeError("The account service returned an unsupported photo type.")
+                if content_type not in ("image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime", "text/plain"):
+                    raise RuntimeError("The account service returned an unsupported work type.")
                 return response.read(), content_type
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
@@ -665,7 +665,7 @@ class App(tk.Tk):
             ("category", "Category", 120),
             ("verification", "Creator status", 110),
             ("email_verified", "Email verified", 110),
-            ("photos", "Photos", 75),
+            ("photos", "Items", 75),
         ):
             self.account_tree.heading(column, text=title)
             self.account_tree.column(column, width=width)
@@ -778,7 +778,7 @@ class App(tk.Tk):
         actions = ttk.Frame(parent, style="Panel.TFrame")
         actions.grid(row=2, column=0, sticky="w")
         self.suggested_review_button = ttk.Button(
-            actions, text="Review profile & photos", command=self.open_suggested_artist,
+            actions, text="Review profile & work", command=self.open_suggested_artist,
         )
         self.suggested_review_button.pack(side="left")
         self.suggested_approve_button = ttk.Button(
@@ -857,15 +857,15 @@ class App(tk.Tk):
         return self.suggested_rows.get(selection[0]) if selection else None
 
     def select_suggested_artist(self, _event=None):
-        enabled = bool(self.selected_suggested_artist()) and bool(self.account_admin)
+        account = self.selected_suggested_artist()
+        enabled = bool(account) and bool(self.account_admin)
         state = "normal" if enabled else "disabled"
-        for button in (
-            self.suggested_review_button,
-            self.suggested_approve_button,
-            self.suggested_reject_button,
-            self.suggested_delete_button,
-        ):
+        for button in (self.suggested_review_button, self.suggested_approve_button):
             button.config(state=state)
+        is_approved = enabled and account.get("status") == "APPROVED"
+        self.suggested_approve_button.config(text="Approve held work" if is_approved else "Approve as AI-Free verified")
+        self.suggested_reject_button.config(state="disabled" if is_approved else state)
+        self.suggested_delete_button.config(state="disabled" if is_approved else state)
 
     def delete_selected_suggested_account(self):
         account = self.selected_suggested_artist()
@@ -941,7 +941,7 @@ class App(tk.Tk):
         social_text.config(state="disabled")
         social_text.grid(row=social_row, column=1, sticky="ew", pady=4)
         photos = len(account.get("galleryImageIds", [])) + bool(account.get("profileImageId"))
-        ttk.Label(body, text=f"Uploaded photos: {photos}").grid(
+        ttk.Label(body, text=f"Uploaded items: {photos}").grid(
             row=social_row + 1, column=1, sticky="w", pady=(8, 0),
         )
         dialog_actions = ttk.Frame(body)
@@ -949,7 +949,7 @@ class App(tk.Tk):
         ttk.Button(dialog_actions, text="Close", command=window.destroy).pack(side="right")
         if photos:
             ttk.Button(
-                dialog_actions, text="Open submitted photos",
+                dialog_actions, text="Open submitted work",
                 command=lambda: self.open_suggested_photos(account),
             ).pack(side="right", padx=(0, 8))
         body.columnconfigure(1, weight=1)
@@ -969,15 +969,19 @@ class App(tk.Tk):
         if account.get("profileImageId"):
             images.append(account["profileImageId"])
         images.extend(account.get("galleryImageIds", []))
+        if account.get("status") == "APPROVED":
+            images = [image_id for image_id in images if image_id in account.get("heldImageIds", [])]
         if not images:
             return
-        self.set_status("Downloading private submission photos...", PALETTE["accent"])
+        self.set_status("Downloading private submission work...", PALETTE["accent"])
 
         def work():
             temporary_dir = tempfile.TemporaryDirectory(prefix="mankind-minds-review-")
             paths = []
             try:
-                extensions = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp"}
+                extensions = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp",
+                              "video/mp4": ".mp4", "video/webm": ".webm", "video/quicktime": ".mov",
+                              "text/plain": ".txt"}
                 for index, image_id in enumerate(images, start=1):
                     content, content_type = self.account_admin.download_image(account["id"], image_id)
                     path = os.path.join(temporary_dir.name, f"submission-{index}{extensions[content_type]}")
@@ -987,8 +991,8 @@ class App(tk.Tk):
                 self.after(0, lambda: self.open_review_image_files(temporary_dir, paths))
             except Exception as error:
                 temporary_dir.cleanup()
-                self.after(0, lambda message=str(error): messagebox.showerror("Could not open submission photos", message))
-                self.after(0, lambda: self.set_status("Could not load submission photos.", PALETTE["accent"]))
+                self.after(0, lambda message=str(error): messagebox.showerror("Could not open submitted work", message))
+                self.after(0, lambda: self.set_status("Could not load submitted work.", PALETTE["accent"]))
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -998,12 +1002,12 @@ class App(tk.Tk):
                 os.startfile(path)
         except OSError as error:
             temporary_dir.cleanup()
-            messagebox.showerror("Could not open submission photo", str(error))
-            self.set_status("Could not open submission photo.", PALETTE["accent"])
+            messagebox.showerror("Could not open submitted work", str(error))
+            self.set_status("Could not open submitted work.", PALETTE["accent"])
             return
         self.temporary_photo_dirs.append(temporary_dir)
         self.set_status(
-            "Submission photos opened. Temporary review files will be removed when the staff app closes.",
+            "Submitted work opened. Temporary review files will be removed when the staff app closes.",
             "#46705b",
         )
 
@@ -1014,6 +1018,9 @@ class App(tk.Tk):
         approving = status == "APPROVED"
         title = "Approve creator" if approving else "Reject creator request"
         message = (
+            f"Release all held work for {account.get('displayName', 'this creator')}? Review each item first."
+            if approving and account.get("status") == "APPROVED"
+            else
             f"Approve {account.get('displayName', 'this creator')} as AI-Free verified? "
             "Their profile will become public in Verified Creators, and they will receive an acceptance email "
             "with their page link and downloadable QR code."
@@ -1132,14 +1139,14 @@ class App(tk.Tk):
             if not account_id:
                 continue
             self.account_rows[account_id] = account
-            if account.get("status") == "PENDING":
+            if account.get("status") == "PENDING" or (account.get("status") == "APPROVED" and account.get("heldImageIds")):
                 self.suggested_rows[account_id] = account
                 self.suggested_artist_tree.insert(
                     "",
                     "end",
                     iid=account_id,
                     values=(
-                        account.get("displayName", ""),
+                        account.get("displayName", "") + (" (held work)" if account.get("status") == "APPROVED" else ""),
                         account.get("category", ""),
                         account.get("email", ""),
                         len(account.get("galleryImageIds", [])) + bool(account.get("profileImageId")),
@@ -1176,7 +1183,8 @@ class App(tk.Tk):
         self.select_account()
         self.select_suggested_artist()
         self.select_rejected_artist()
-        pending_count = sum(1 for account in rows if account.get("status") == "PENDING")
+        pending_count = sum(1 for account in rows if account.get("status") == "PENDING"
+                            or (account.get("status") == "APPROVED" and account.get("heldImageIds")))
         rejected_count = len(self.rejected_rows)
         approved_count = sum(1 for account in rows if account.get("status") == "APPROVED")
         self.set_status(

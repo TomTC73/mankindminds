@@ -1,11 +1,33 @@
 import { useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { API_URL, resolveCreatorImageUrl, resolveSafeExternalUrl } from "./apiConfig";
 import "./index.css";
 
 const TATTOO_GALLERY_PAGE_SIZE = 9;
+
+function TextTile({ url, name }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(resolveCreatorImageUrl(url), { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Text request failed (${response.status}).`);
+        return response.text();
+      })
+      .then(setText)
+      .catch((failure) => {
+        if (failure.name !== "AbortError") {
+          console.error("Could not load portfolio text:", failure);
+          setError("Text unavailable.");
+        }
+      });
+    return () => controller.abort();
+  }, [url]);
+  return <a className="creator-gallery-text" href={resolveCreatorImageUrl(url)} target="_blank" rel="noopener noreferrer" aria-label={`Read ${name}'s writing`}>{error || text || "Loading text…"}</a>;
+}
 
 function CreatorProfile() {
   const { slug } = useParams();
@@ -44,6 +66,9 @@ function CreatorProfile() {
   }, [slug, retryAttempt]);
 
   const isTattooCreator = creator?.category?.toLowerCase().includes("tattoo");
+  const galleryItems = creator?.galleryItems?.length
+    ? creator.galleryItems
+    : (creator?.gallery || []).map((url) => ({ url, type: "image" }));
   const profileSections = creator?.sections || [];
   const aboutSectionIndex = profileSections.findIndex((section) => (
     section.title?.toLowerCase().startsWith("about ")
@@ -68,7 +93,7 @@ function CreatorProfile() {
   if (error || !creator) {
     return (
       <div>
-        <Header />
+        <SiteHeader />
         <section className="section" style={{ textAlign: "center", padding: "4rem 1rem" }}>
           <h2>{error === "not-found" ? "Creator Not Found" : "Creator Profile Unavailable"}</h2>
           <p style={{ margin: "1rem 0 2rem" }}>
@@ -83,21 +108,21 @@ function CreatorProfile() {
               Try again
             </button>
           )}
-          <Link to="/certificates" className="button">Back to Creators</Link>
+          <Link to="/" className="button">Back to discover</Link>
         </section>
-        <Footer />
+        <Footer showAbout={false} />
       </div>
     );
   }
 
   return (
     <div>
-      <Header />
+      <SiteHeader />
 
       {/* Top Back Navigation Bar */}
       <div style={{ maxWidth: "900px", margin: "24px auto 0", padding: "0 20px" }}>
         <Link
-          to="/certificates"
+          to="/"
           className="button"
           style={{
             display: "inline-flex",
@@ -107,7 +132,7 @@ function CreatorProfile() {
             padding: "8px 16px",
           }}
         >
-          ← Back to All Creators
+          ← Back to discover
         </Link>
       </div>
 
@@ -233,29 +258,31 @@ function CreatorProfile() {
         </section>
       )}
 
-      {creator.gallery?.length > 0 && (
+      {galleryItems.length > 0 && (
         <section className="section creator-gallery-section">
           <h3>Selected Work</h3>
           <div className="creator-gallery">
-            {(isTattooCreator ? creator.gallery.slice(0, visibleCount) : creator.gallery).map((imageUrl, idx) => (
+            {(isTattooCreator ? galleryItems.slice(0, visibleCount) : galleryItems).map((item, idx) => (
               <div 
                 className="creator-gallery-item" 
-                key={`${imageUrl}-${idx}`}
-                onClick={() => setSelectedImage(imageUrl)}
-                style={{ cursor: "pointer" }}
+                key={`${item.url}-${idx}`}
+                onClick={item.type === "image" ? () => setSelectedImage(item.url) : undefined}
+                style={item.type === "image" ? { cursor: "pointer" } : undefined}
               >
-                <img src={resolveCreatorImageUrl(imageUrl)} alt={`${creator.name} work`} loading="lazy" />
+                {item.type === "video" ? <video src={resolveCreatorImageUrl(item.url)} controls preload="metadata" playsInline aria-label={`${creator.name} video`} />
+                  : item.type === "text" ? <TextTile url={item.url} name={creator.name} />
+                  : <img src={resolveCreatorImageUrl(item.url)} alt={`${creator.name} work`} loading="lazy" />}
               </div>
             ))}
           </div>
-          {isTattooCreator && visibleCount < creator.gallery.length && (
+          {isTattooCreator && visibleCount < galleryItems.length && (
             <div className="gallery-load-more-wrap">
               <button
                 type="button"
                 className="button"
                 onClick={() => setVisibleCount((count) => count + TATTOO_GALLERY_PAGE_SIZE)}
               >
-                Load More ({creator.gallery.length - visibleCount} remaining)
+                Load More ({galleryItems.length - visibleCount} remaining)
               </button>
             </div>
           )}
@@ -396,7 +423,7 @@ function CreatorProfile() {
         </div>
       </section>
 
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

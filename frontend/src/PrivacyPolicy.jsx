@@ -1,11 +1,11 @@
 import "./Home.css";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 
 function PrivacyPolicy() {
   return (
     <div>
-      <Header />
+      <SiteHeader />
 
       <section className="section">
         <div className="certificate">
@@ -47,11 +47,23 @@ function PrivacyPolicy() {
             staff approval. Once approved, your display name, category, social
             platform and handle, and business name may appear on the public
             member directory. You may also provide a bio, profile picture, and
-            portfolio photos; these remain private until staff approve your
+            portfolio images, videos, and writing; these remain private until staff approve your
             account. Password-reset links are sent by email. You can request
             deletion of your account from the account page; this removes the
-            account, uploaded photos, and linked application from active
+            account, uploaded work, and linked application from active
             systems, subject to information we must retain by law.
+          </p>
+
+          <p>
+            Portfolio work from approved accounts may also appear in the
+            discovery feed. Tags you add to that work are public. If you
+            create a board, its name and saved work references are stored with
+            your account and are private to you. Deleting your account removes
+            your boards from active systems. A personal account can be used
+            for boards without submitting a creator profile; if you upload
+            work, your profile and work enter the existing review process.
+            Videos and writing are held for staff review rather than checked by
+            the photo detector.
           </p>
 
           <h4>3. Information Collected When You Browse</h4>
@@ -78,6 +90,20 @@ function PrivacyPolicy() {
             and screen width to our backend. This identifier is not your name,
             email address, or account identity, and we do not use it to contact
             or profile you.
+          </p>
+
+          <p>
+            If advertising is enabled, Google AdSense and its advertising
+            partners may use cookies or similar technologies and information
+            such as your IP address to deliver and measure ads, including
+            personalised ads where permitted. Where required, a consent
+            message provides choices about this use. You can learn how Google
+            uses information from sites that use its services at{" "}
+            <a href="https://policies.google.com/technologies/partner-sites">
+              Google&apos;s privacy information
+            </a>{" "}
+            and manage Google ad personalisation at{" "}
+            <a href="https://myadcenter.google.com/">My Ad Center</a>.
           </p>
 
           <h4>4. Public Website Data</h4>
@@ -121,7 +147,7 @@ function PrivacyPolicy() {
           <p>
             Application information is processed by our backend and stored in
             Firestore, a database service provided by Google Cloud. Uploaded
-            account profile and portfolio photos are kept in a private Google
+            account profile images and portfolio work are kept in a private Google
             Cloud Storage bucket and are served publicly only after account
             approval. Public
             website data is hosted and delivered through our website and
@@ -167,7 +193,7 @@ function PrivacyPolicy() {
 
           <p>
             You can delete your account from the account page. This removes
-            the account and its linked applications and uploaded photos from
+            the account and its linked applications and uploaded work from
             active systems. We may retain limited information where required
             by law or where necessary to establish, exercise, or defend legal
             claims. Copies already sent by email, provider backups, and
@@ -201,7 +227,7 @@ function PrivacyPolicy() {
         </div>
       </section>
 
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }
