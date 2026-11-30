@@ -32,6 +32,10 @@ jobs:
 
       - name: Build
         working-directory: frontend
+        env:
+          VITE_ADSENSE_ENABLED: ${{ vars.VITE_ADSENSE_ENABLED }}
+          VITE_ADSENSE_PUBLISHER_ID: ${{ vars.VITE_ADSENSE_PUBLISHER_ID }}
+          VITE_ADSENSE_SLOT_ID: ${{ vars.VITE_ADSENSE_SLOT_ID }}
         run: npm run build
 
       - name: Setup Pages

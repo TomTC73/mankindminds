@@ -1,13 +1,7 @@
 import { useEffect, useState } from "react";
 import { API_URL } from "./apiConfig";
 import CreatorBanner from "./CreatorBanner";
-
-const CATEGORY_MATCHES = {
-  music: ["music", "musician", "singer", "songwriter", "composer", "producer"],
-  writing: ["writing", "writer", "author", "poet", "novelist", "screenwriter", "copywriter"],
-  videos: ["video", "content creator", "videographer", "filmmaker", "youtuber"],
-  art: ["art", "artist", "illustrator", "photographer", "painter", "sculptor", "designer"],
-};
+import { matchesCategory } from "./creativeCategories";
 
 const CATEGORY_LABELS = {
   music: "Music",
@@ -35,12 +29,7 @@ function HomeFeaturedCreators({ category }) {
       })
       .then((data) => {
         if (!Array.isArray(data)) throw new Error("The creators response was invalid.");
-        const matches = CATEGORY_MATCHES[category];
-        setCreators(data.filter((creator) => {
-          const creatorCategory = creator.category?.toLowerCase() || "";
-          return !creatorCategory.includes("tattoo")
-            && matches.some((match) => creatorCategory.includes(match));
-        }));
+        setCreators(data.filter((creator) => matchesCategory(creator.category, category)));
       })
       .catch((requestError) => {
         if (requestError.name === "AbortError") return;

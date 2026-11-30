@@ -112,31 +112,31 @@ const processBySection = {
 };
 
 function ReviewOverview() {
-  return (
-    <section className="tattoo-process-check">
-      <div className="tattoo-process-check-heading">
-        <p className="eyebrow">Our review</p>
-        <h2>An always developing process.</h2>
-      </div>
-      <div className="tattoo-process-check-grid process-review-grid">
-        <article className="process-review-copy">
-          <p>Create an account and submit your application, and our team will review your work.</p>
-          <p>
-            You will have the ability to add a bio, profile picture, and upload to your portfolio.
-            Once your profile is set up, submit your application for our team to evaluate
-            its authenticity. Once approved, you will be sent an email confirming the
-            activation of your account, and a QR link to share with your friends.
-          </p>
-          <p>
-            Our process is always growing, and we continuously seek ways to improve our
-            methods and user experience. Click below to learn more about us, and our current
-            operation to verify your profiles as AI-free.
-          </p>
-          <Link className="process-read-more" to="/about/">Read More</Link>
-        </article>
-      </div>
-    </section>
-  );
+ return (
+   <section className="tattoo-process-check">
+     <div className="tattoo-process-check-heading">
+       <p className="eyebrow">Our review</p>
+       <h2>An always developing process.</h2>
+     </div>
+     <div className="tattoo-process-check-grid process-review-grid">
+       <article className="process-review-copy">
+         <p>Create an account and submit your application, and our team will review your work.</p>
+         <p>
+           You will have the ability to add a bio, profile picture, and upload to your portfolio.
+           Once your profile is set up, submit your application for our team to evaluate
+           its authenticity. Once approved, you will be sent an email confirming the
+           activation of your account, and a QR link to share with your friends.
+         </p>
+         <p>
+           Our process is always growing, and we continuously seek ways to improve our
+           methods and user experience. Click below to learn more about us, and our current
+           operation to verify your profiles as AI-free.
+         </p>
+         <Link className="process-read-more" to="/about/">Read More</Link>
+       </article>
+     </div>
+   </section>
+ );
 }
 
 function Process() {
@@ -240,13 +240,10 @@ function Process() {
 
           <section className="tattoo-process-quote">
             <p>
-              A tattoo records a person, a place, and a point in time. Burchett
-              exists to protect the human work behind that mark, and to give
-              artists and clients confidence in what they are choosing.
+              "Another tattoo, another thing you did, another place you’ve been.”
             </p>
             <span>
-              A working belief behind Burchett Verification - with questions,
-              contact us by phone, email, or in person where possible.
+              Anthony Bourdain - 2015
             </span>
           </section>
         </main>

@@ -1,11 +1,11 @@
 import "./Home.css";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 
 function Terms() {
   return (
     <div>
-      <Header />
+      <SiteHeader />
 
       <section className="section">
         <div className="certificate">
@@ -116,7 +116,7 @@ function Terms() {
         </div>
       </section>
 
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

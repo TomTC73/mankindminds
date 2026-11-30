@@ -102,10 +102,18 @@ function Header() {
                 {section.label}
               </button>
             ))}
+          <button
+            type="button"
+            className="section-menu-option"
+            tabIndex={isMenuOpen ? 0 : -1}
+            onClick={() => { setIsMenuOpen(false); navigate("/"); }}
+          >
+            Discover
+          </button>
         </div>
       </div>
 
-      <Link to="/tattoos" className="logo-container" aria-label="Mankind Minds home">
+      <Link to="/" className="logo-container" aria-label="Mankind Minds home">
         <img src={logo} alt="Mankind Minds" className="logo-image" />
       </Link>
 

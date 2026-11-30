@@ -161,10 +161,11 @@ export function AccountProvider({ children }) {
     clearSession();
   }, [clearSession, request]);
 
-  const uploadImage = useCallback(async (file, kind) => {
+  const uploadImage = useCallback(async (file, kind, tags = []) => {
     const body = new FormData();
     body.append("file", file);
     body.append("kind", kind);
+    tags.forEach((tag) => body.append("tags", tag));
     const updated = await request("/accounts/me/images", { method: "POST", body });
     setAccount(updated);
     return updated;

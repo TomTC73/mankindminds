@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams, Link, useNavigate } from "react-router-dom";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { API_URL, resolveCreatorImageUrl, resolveSafeExternalUrl } from "./apiConfig";
 import "./index.css";
@@ -8,20 +8,28 @@ import "./PortfolioMedia.css";
 
 const TATTOO_GALLERY_PAGE_SIZE = 9;
 
-// A text portfolio item: shows an excerpt on the tile and the full text when opened.
 function TextTile({ url, label, onOpen }) {
   const [text, setText] = useState("");
+  const [error, setError] = useState("");
   useEffect(() => {
-    let active = true;
-    fetch(resolveCreatorImageUrl(url))
-      .then((response) => (response.ok ? response.text() : ""))
-      .then((value) => { if (active) setText(value); })
-      .catch((requestError) => console.error("Could not load portfolio text:", requestError));
-    return () => { active = false; };
+    const controller = new AbortController();
+    fetch(resolveCreatorImageUrl(url), { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Text request failed (${response.status}).`);
+        return response.text();
+      })
+      .then(setText)
+      .catch((failure) => {
+        if (failure.name !== "AbortError") {
+          console.error("Could not load portfolio text:", failure);
+          setError("Text unavailable.");
+        }
+      });
+    return () => controller.abort();
   }, [url]);
   return (
-    <button type="button" className="creator-gallery-text" aria-label={label} onClick={() => onOpen(text)}>
-      {text || "Loading text..."}
+    <button type="button" className="creator-gallery-text" aria-label={label} disabled={Boolean(error) || !text} onClick={() => onOpen(text)}>
+      {error || text || "Loading text…"}
     </button>
   );
 }
@@ -91,7 +99,7 @@ function CreatorProfile() {
   if (error || !creator) {
     return (
       <div>
-        <Header />
+        <SiteHeader />
         <section className="section" style={{ textAlign: "center", padding: "4rem 1rem" }}>
           <h2>{error === "not-found" ? "Creator Not Found" : "Creator Profile Unavailable"}</h2>
           <p style={{ margin: "1rem 0 2rem" }}>
@@ -106,22 +114,22 @@ function CreatorProfile() {
               Try again
             </button>
           )}
-          <Link to="/certificates" className="button">Back to Creators</Link>
+          <Link to="/" className="button">Back to discover</Link>
         </section>
-        <Footer />
+        <Footer showAbout={false} />
       </div>
     );
   }
 
   return (
     <div>
-      <Header />
+      <SiteHeader />
 
       <div className="profile-page-body">
       {/* Top Back Navigation Bar */}
       <div style={{ maxWidth: "900px", margin: "0 auto", padding: "24px 20px 0" }}>
         <Link
-          to="/certificates"
+          to="/"
           className="button"
           style={{
             display: "inline-flex",
@@ -131,7 +139,7 @@ function CreatorProfile() {
             padding: "8px 16px",
           }}
         >
-          ← Back to All Creators
+          ← Back to discover
         </Link>
       </div>
 
@@ -436,7 +444,7 @@ function CreatorProfile() {
         </div>
       </section>
 
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

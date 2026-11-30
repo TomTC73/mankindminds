@@ -1,18 +1,38 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { useAccount } from "./AccountContext";
 import { API_URL, resolveCreatorImageUrl } from "./apiConfig";
 import "./index.css";
 import "./AccountPage.css";
+import PhotoTags from "./PhotoTags";
 import "./PortfolioMedia.css";
-import {
-  MAX_PORTFOLIO_SLOTS, MAX_TEXT_CHARS, PORTFOLIO_ACCEPT, portfolioFileProblem, profileImageProblem,
-} from "./portfolioMedia";
+import { MAX_PORTFOLIO_SLOTS, MAX_TEXT_CHARS, PORTFOLIO_ACCEPT, portfolioFileProblem, profileImageProblem } from "./portfolioMedia";
 const categories = ["Tattoos", "Music", "Writing", "Videos", "Art"];
 const platforms = ["Instagram", "TikTok", "YouTube", "Website", "Other"];
 const EMPTY_IMAGE_IDS = [];
+function AccountTextPreview({ url }) {
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(url, { signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Could not read this text.");
+        return response.text();
+      })
+      .then(setText)
+      .catch((failure) => {
+        if (failure.name !== "AbortError") {
+          console.error("Could not load portfolio text:", failure);
+          setError("Text unavailable.");
+        }
+      });
+    return () => controller.abort();
+  }, [url]);
+  return <a className="account-gallery-text" href={url} target="_blank" rel="noopener noreferrer">{error || text || "Loading text…"}</a>;
+}
 const EMPTY_MEDIA_TYPES = {};
 function AccountPage() {
   const {
@@ -23,13 +43,15 @@ function AccountPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const [mode, setMode] = useState("login");
+  const personalSignup = searchParams.get("signup") === "personal";
+  const [mode, setMode] = useState(personalSignup && searchParams.get("mode") !== "login" ? "signup" : "login");
   const [previewStatus, setPreviewStatus] = useState("PENDING");
   const accountStatus = previewOnly
     ? previewStatus
     : account?.status?.toUpperCase() || "PENDING";
   const accountStatusLabel = {
     PENDING: "Under review",
+    PERSONAL: "Personal account",
     UNDER_REVIEW: "Under review",
     APPROVED: "Approved",
     REJECTED: "Not approved",
@@ -39,6 +61,7 @@ function AccountPage() {
     PENDING: previewOnly
       ? "Your profile is under review. You should hear back within 48 hours. It will remain private until approved. This is a local sample, not a real submission."
       : "Your profile is under review. You should hear back within 48 hours. It will remain private until it is approved.",
+    PERSONAL: "Your boards are private. You can upload work whenever you like; your profile and photos will be reviewed before they appear publicly.",
     UNDER_REVIEW: "Your account is temporarily under review by the Mankind Minds team. Your profile is hidden until the review is finished.",
     APPROVED: "Your profile has been approved by the Mankind Minds team.",
     REJECTED: "Your submission was not approved. Please check your email for details or contact the team.",
@@ -136,15 +159,19 @@ function AccountPage() {
   const [mediaLoading, setMediaLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [imageError, setImageError] = useState("");
+  const [pendingWorks, setPendingWorks] = useState([]);
+  const [textOpen, setTextOpen] = useState(false);
+  const [draftText, setDraftText] = useState("");
   const galleryImageIds = account?.galleryImageIds || EMPTY_IMAGE_IDS;
   const mediaTypes = account?.mediaTypes || EMPTY_MEDIA_TYPES;
-  const [textOpen, setTextOpen] = useState(false);
-  const [pastedText, setPastedText] = useState("");
-  const pastedLength = [...pastedText].length;
   const heldImageIds = account?.heldImageIds || EMPTY_IMAGE_IDS;
-  const portfolioFull = galleryImageIds.length >= MAX_PORTFOLIO_SLOTS;
   const galleryLoading = mediaLoading && galleryPhotos.length === 0 && galleryImageIds.length > 0;
   const profilePhotoHeld = Boolean(account?.profileImageId) && heldImageIds.includes(account.profileImageId);
+  useEffect(() => {
+    setPendingWorks([]);
+    setDraftText("");
+    setTextOpen(false);
+  }, [account?.id]);
   useEffect(() => {
     let active = true;
     const objectUrls = [];
@@ -205,15 +232,7 @@ function AccountPage() {
           id,
           url: fulfilledUrls[index + (account?.profileImageId ? 1 : 0)],
           type: mediaTypes[id] || "image",
-          text: "",
         })));
-        galleryImageIds.forEach((id, index) => {
-          const url = fulfilledUrls[index + (account?.profileImageId ? 1 : 0)];
-          if (mediaTypes[id] !== "text" || !url) return;
-          fetch(url).then((response) => response.text()).then((text) => {
-            if (active) setGalleryPhotos((previous) => previous.map((photo) => (photo.id === id ? { ...photo, text } : photo)));
-          }).catch((textError) => console.error("Could not read portfolio text:", textError));
-        });
         setImageError(results.some((result) => result.status === "rejected")
           ? "Some photos could not be loaded. Refresh to try again."
           : "");
@@ -261,10 +280,12 @@ function AccountPage() {
           setMessage("If this email can be used to create an account, a verification code is on its way.");
           return;
         }
-        const signupDetails = { ...form };
+        const signupDetails = { ...form, accountType: personalSignup ? "PERSONAL" : "CREATOR" };
         delete signupDetails.passwordConfirmation;
         signedInAccount = await signUp({ account: signupDetails, code: verificationCode.trim() });
-        setMessage("Your email is verified. Your account is created and pending staff approval; your profile stays private until approval.");
+        setMessage(personalSignup
+          ? "Your email is verified. Your account is ready."
+          : "Your email is verified. Your account is created and pending staff approval; your profile stays private until approval.");
       } else {
         signedInAccount = await signIn({ identifier: form.email, password: form.password });
         setMessage(signedInAccount.claimRequired ? "" : "Signed in successfully.");
@@ -420,24 +441,36 @@ function AccountPage() {
       setBusy(false);
     }
   };
-  const uploadPhotos = async (event, kind) => {
-    const files = Array.from(event.target.files || []);
-    event.target.value = "";
-    await uploadFiles(files, kind);
-  };
-  const uploadFiles = async (files, kind) => {
-    if (!files.length) return false;
+  const stageWorks = async (files) => {
+    if (files.length > MAX_PORTFOLIO_SLOTS - galleryImageIds.length) {
+      setImageError(`You can add ${MAX_PORTFOLIO_SLOTS - galleryImageIds.length} more portfolio items.`);
+      return false;
+    }
     for (const file of files) {
-      const problem = kind === "gallery" ? await portfolioFileProblem(file) : profileImageProblem(file);
+      const problem = await portfolioFileProblem(file);
       if (problem) {
         setImageError(problem);
         return false;
       }
     }
-    const remainingSlots = MAX_PORTFOLIO_SLOTS - galleryImageIds.length;
-    if (kind === "gallery" && files.length > remainingSlots) {
-      setImageError(`You can add ${remainingSlots} more portfolio item${remainingSlots === 1 ? "" : "s"}.`);
-      return false;
+    setImageError("");
+    setPendingWorks(files.map((file, index) => ({ file, tags: "", key: `${index}-${file.name}-${file.lastModified}` })));
+    return true;
+  };
+  const uploadPhotos = async (event, kind) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length) return;
+    if (kind === "gallery") {
+      await stageWorks(files);
+      return;
+    }
+    for (const file of files) {
+      const problem = profileImageProblem(file);
+      if (problem) {
+        setImageError(problem);
+        return;
+      }
     }
     setBusy(true);
     setError("");
@@ -445,8 +478,7 @@ function AccountPage() {
     setImageError("");
     try {
       for (const file of files) await uploadImage(file, kind);
-      setMessage(kind === "profile" ? "Your profile photo has been updated." : "Your portfolio item(s) have been added.");
-      return true;
+      setMessage("Your profile photo has been updated.");
     } catch (requestError) {
       setError(requestError.message);
       return false;
@@ -454,11 +486,38 @@ function AccountPage() {
       setBusy(false);
     }
   };
-  const submitPastedText = async () => {
-    const file = new File([pastedText], "pasted-text.txt", { type: "text/plain" });
-    if (await uploadFiles([file], "gallery")) {
-      setPastedText("");
+  const stageText = async () => {
+    const file = new File([draftText], "writing.txt", { type: "text/plain" });
+    if (await stageWorks([file])) {
+      setDraftText("");
       setTextOpen(false);
+    }
+  };
+  const submitWorks = async (event) => {
+    event.preventDefault();
+    const entries = pendingWorks.map((item) => ({
+      ...item, parsedTags: item.tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+    }));
+    if (entries.some((item) => item.parsedTags.length > 15 || item.parsedTags.some((tag) => tag.length > 40))) {
+      setImageError("Use up to 15 tags per work, with at most 40 characters per tag.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setMessage("");
+    setImageError("");
+    let uploaded = 0;
+    try {
+      for (const item of entries) {
+        await uploadImage(item.file, "gallery", item.parsedTags);
+        uploaded += 1;
+        setPendingWorks((previous) => previous.filter((pending) => pending.key !== item.key));
+      }
+      setMessage("Your work has been uploaded. Videos and writing require staff review before they appear publicly.");
+    } catch (requestError) {
+      setImageError(`${uploaded ? `${uploaded} item(s) uploaded. ` : ""}${requestError.message}`);
+    } finally {
+      setBusy(false);
     }
   };
   const removePhoto = async (imageId) => {
@@ -506,21 +565,21 @@ function AccountPage() {
     }
   };
   if (loading) {
-    return <><Header /><main className="account-page account-section"><div className="account-loading" role="status"><span className="account-loading-mark" aria-hidden="true" />Loading your account…</div></main><Footer /></>;
+    return <><SiteHeader /><main className="account-page account-section"><div className="account-loading" role="status"><span className="account-loading-mark" aria-hidden="true" />Loading your account…</div></main><Footer showAbout={false} /></>;
   }
   return (
     <div>
-      <Header />
+      <SiteHeader />
       <main className={`account-page account-section ${account ? "account-page-dashboard" : ""}`}>
         <div className="account-shell">
           <div className="account-page-intro">
             <p className="account-eyebrow">MEMBER PORTAL</p>
-            <h1>{account ? "Your creator account" : isResetRoute ? "Reset your password" : "A home for your creative work"}</h1>
+            <h1>{account ? (accountStatus === "PERSONAL" ? "Your account" : "Your creator account") : isResetRoute ? "Reset your password" : personalSignup ? "Your space for inspiration" : "A home for your creative work"}</h1>
             <p>{account
-              ? "Keep your profile up to date, share your work and manage your account."
+              ? <>Keep your profile up to date, share your work and manage your account. <Link className="account-boards-link" to="/?view=boards">View your boards →</Link></>
               : isResetRoute
                 ? "Choose a new password to get back into your account."
-                : "Sign in or create an account to manage your creator profile."}</p>
+                : personalSignup ? "Create an account to save inspiration, and share your own work whenever you like." : "Sign in or create an account to manage your creator profile."}</p>
           </div>
           <div className={`account-panel ${account ? "account-dashboard" : "account-access-panel"}`}>
           {isResetRoute ? (
@@ -695,9 +754,9 @@ function AccountPage() {
                 <div className="account-section-heading">
                   <div>
                     <p className="account-eyebrow">MAKE IT YOURS</p>
-                    <h2>Your photos</h2>
+                    <h2>Your work</h2>
                   </div>
-                  <p>JPEG, PNG or WebP · up to 5 MB each</p>
+                  <p>Images, short videos and writing</p>
                 </div>
                 <p className="account-section-description">A clear profile image and a few examples of your work help visitors get to know you.</p>
                 <div className="account-photo-tools">
@@ -718,29 +777,39 @@ function AccountPage() {
                 <div className="account-gallery-heading">
                   <div>
                     <h3>Portfolio gallery</h3>
-                    <p>{galleryLoading ? "Loading your portfolio…" : `${Math.max(0, MAX_PORTFOLIO_SLOTS - galleryImageIds.length)} of ${MAX_PORTFOLIO_SLOTS} portfolio slots available. Each can be an image, a video up to 30 seconds, or text.`}</p>
+                    <p>{Math.max(0, MAX_PORTFOLIO_SLOTS - galleryImageIds.length)} of {MAX_PORTFOLIO_SLOTS} slots available</p>
                   </div>
-                  <div className="account-gallery-actions">
-                    <label className={`button account-upload-button ${busy || previewOnly || portfolioFull ? "is-disabled" : ""}`}>
-                      Add work
-                      <input type="file" accept={PORTFOLIO_ACCEPT} multiple disabled={busy || previewOnly || portfolioFull} onChange={(event) => uploadPhotos(event, "gallery")} />
-                    </label>
-                    <button className={`button account-upload-button ${busy || previewOnly || portfolioFull ? "is-disabled" : ""}`} type="button" disabled={busy || previewOnly || portfolioFull} onClick={() => setTextOpen((open) => !open)}>
-                      Paste text
-                    </button>
-                  </div>
+                  <label className={`button account-upload-button ${busy || previewOnly || galleryImageIds.length >= MAX_PORTFOLIO_SLOTS ? "is-disabled" : ""}`}>
+                    Choose work
+                    <input type="file" accept={PORTFOLIO_ACCEPT} multiple disabled={busy || previewOnly || galleryImageIds.length >= MAX_PORTFOLIO_SLOTS} onChange={(event) => uploadPhotos(event, "gallery")} />
+                  </label>
                 </div>
+                <p className="account-section-description">Images up to 5 MB; videos up to 25 MB and 30 seconds; text files up to 15,000 characters. Videos and writing are reviewed by staff.</p>
+                <button type="button" className="account-text-button" disabled={busy || previewOnly || galleryImageIds.length >= MAX_PORTFOLIO_SLOTS} onClick={() => setTextOpen(!textOpen)}>
+                  {textOpen ? "Close writing editor" : "Write or paste text"}
+                </button>
                 {textOpen && (
                   <div className="account-text-entry">
-                    <textarea value={pastedText} onChange={(event) => setPastedText(event.target.value)} placeholder="Paste or type your writing here" aria-label="Portfolio text" disabled={busy} />
-                    <div className="account-text-entry-footer">
-                      <span className={pastedLength > MAX_TEXT_CHARS ? "is-over" : ""}>{pastedLength.toLocaleString()} / {MAX_TEXT_CHARS.toLocaleString()} characters. You can also add a .txt or .docx file with Add work.</span>
-                      <div className="account-text-entry-buttons">
-                        <button className="account-remove-photo" type="button" disabled={busy} onClick={() => { setTextOpen(false); setPastedText(""); }}>Cancel</button>
-                        <button className="button account-upload-button" type="button" disabled={busy || !pastedText.trim() || pastedLength > MAX_TEXT_CHARS} onClick={submitPastedText}>Add text</button>
-                      </div>
-                    </div>
+                    <label htmlFor="portfolio-writing">Your writing</label>
+                    <textarea id="portfolio-writing" value={draftText} onChange={(event) => setDraftText(event.target.value)} disabled={busy} />
+                    <span>{Array.from(draftText).length} / {MAX_TEXT_CHARS} characters</span>
+                    <button className="button" type="button" disabled={busy || !draftText.trim() || Array.from(draftText).length > MAX_TEXT_CHARS} onClick={stageText}>Add writing to upload</button>
                   </div>
+                )}
+                {pendingWorks.length > 0 && (
+                  <form className="account-pending-works" onSubmit={submitWorks}>
+                    <h3>Add search tags before uploading</h3>
+                    <p>Tags are optional and public. Separate them with commas; you can edit them later. Choosing new files replaces this selection.</p>
+                    {pendingWorks.map((item) => (
+                      <div className="account-pending-work" key={item.key}>
+                        <label htmlFor={`pending-tags-${item.key}`}>{item.file.name}</label>
+                        <input id={`pending-tags-${item.key}`} value={item.tags} placeholder="e.g. nature, sketch"
+                          disabled={busy} onChange={(event) => setPendingWorks((previous) => previous.map((work) => work.key === item.key ? { ...work, tags: event.target.value } : work))} />
+                        <button type="button" disabled={busy} onClick={() => setPendingWorks((previous) => previous.filter((work) => work.key !== item.key))}>Remove</button>
+                      </div>
+                    ))}
+                    <button className="button" type="submit" disabled={busy}>{busy ? "Uploading…" : "Upload work"}</button>
+                  </form>
                 )}
                 {galleryLoading && (
                   <div className="account-gallery" role="status" aria-label="Loading your portfolio">
@@ -756,13 +825,14 @@ function AccountPage() {
                     {galleryPhotos.map((photo) => (
                       <div className="account-gallery-item" key={photo.id}>
                         <div className="account-gallery-frame">
-                          {!photo.url ? <div className="account-gallery-image-error">Item unavailable</div>
+                          {!photo.url ? <div className="account-gallery-image-error">Work unavailable</div>
                             : photo.type === "video" ? <video src={photo.url} controls preload="metadata" playsInline aria-label={`${form.displayName || "Your"} portfolio video`} />
-                            : photo.type === "text" ? <div className="account-gallery-text">{photo.text || "Loading text..."}</div>
+                            : photo.type === "text" ? <AccountTextPreview url={photo.url} />
                             : <img src={photo.url} alt={`${form.displayName || "Your"} portfolio work`} />}
                           {photo.url && heldImageIds.includes(photo.id) && <span className="photo-under-review">Under review</span>}
                         </div>
-                        <button className="account-remove-photo" type="button" disabled={busy || previewOnly} onClick={() => removePhoto(photo.id)}>Remove</button>
+                        <button className="account-remove-photo" type="button" disabled={busy || previewOnly} onClick={() => removePhoto(photo.id)}>Remove work</button>
+                        <PhotoTags imageId={photo.id} initialTags={account.imageTags?.[photo.id] || EMPTY_IMAGE_IDS} disabled={busy || previewOnly} />
                       </div>
                     ))}
                   </div>
@@ -826,8 +896,8 @@ function AccountPage() {
             <>
               <h2>{mode === "signup" ? "Create your account" : "Sign in"}</h2>
               <p>{mode === "signup"
-                ? "Create a private profile. It stays hidden from the public until staff review and approve it."
-                : "Welcome back. Sign in to update your creator profile."}</p>
+                ? personalSignup ? "Save photos to private boards. You can also upload your own work for review." : "Create a private profile. It stays hidden from the public until staff review and approve it."
+                : personalSignup ? "Welcome back. Sign in to find your saved inspiration." : "Welcome back. Sign in to update your creator profile."}</p>
               <div className="account-mode-tabs" role="group" aria-label="Account access">
                   <button type="button" aria-pressed={mode === "login"} className={mode === "login" ? "active" : ""} onClick={() => { setMode("login"); setVerificationSent(false); setError(""); setMessage(""); }}>Sign in</button>
                   <button type="button" aria-pressed={mode === "signup"} className={mode === "signup" ? "active" : ""} onClick={() => { setMode("signup"); setVerificationSent(false); setError(""); setMessage(""); }}>Create account</button>
@@ -891,7 +961,7 @@ function AccountPage() {
                 <form className="account-form" onSubmit={submit}>
                 {mode === "signup" && (
                   <>
-                    <div className="account-form-section-label">
+                    {!personalSignup && <><div className="account-form-section-label">
                       <span>01</span>
                       <div><strong>Your creator profile</strong><small>Start with the details people will see after approval.</small></div>
                     </div>
@@ -904,8 +974,12 @@ function AccountPage() {
                         includeBio={false}
                       />
                     </div>
+                    </>}
+                    {personalSignup && <label>Your name
+                      <input name="displayName" value={form.displayName} onChange={change} maxLength={200} required />
+                    </label>}
                     <div className="account-form-section-label">
-                      <span>02</span>
+                      <span>{personalSignup ? "01" : "02"}</span>
                       <div><strong>Sign-in details</strong><small>Use an email address you can access.</small></div>
                     </div>
                   </>
@@ -930,7 +1004,7 @@ function AccountPage() {
                       <input type="checkbox" checked={form.termsAgreement} onChange={(event) => setForm((previous) => ({ ...previous, termsAgreement: event.target.checked }))} required />
                       <span>I agree to the <Link to="/terms" target="_blank" rel="noreferrer">Terms &amp; Conditions</Link>.</span>
                     </label>
-                    <p className="account-privacy-note">Your profile stays private while it is reviewed. Your email is used to manage your account and application.</p>
+                    <p className="account-privacy-note">{personalSignup ? "Your boards are private. Your email is used to manage your account." : "Your profile stays private while it is reviewed. Your email is used to manage your account and application."}</p>
                   </>
                 )}
                 <button className="button account-primary-action" type="submit" disabled={busy}>
@@ -958,7 +1032,7 @@ function AccountPage() {
           </div>
         </div>
       </main>
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

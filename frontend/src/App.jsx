@@ -23,6 +23,7 @@ import { AccountProvider } from "./AccountContext";
 import AccountRequired from "./AccountRequired";
 import MemberProfile from "./MemberProfile";
 import About from "./About";
+import Discovery from "./Discovery";
 import { API_URL } from "./apiConfig";
 
 function ScrollToTop() {
@@ -55,7 +56,7 @@ function App() {
       <ConsentBanner />
       <AccountProvider>
        <Routes>
-        <Route path="/" element={<Navigate to="/tattoos" replace />} />
+        <Route path="/" element={<Discovery />} />
         <Route path="/tattoos" element={<Home />} />
         <Route path="/music" element={<Home />} />
         <Route path="/writing" element={<Home />} />

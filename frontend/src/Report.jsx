@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLocation, Link } from "react-router-dom";
-import Header from "./Header";
+import SiteHeader from "./SiteHeader";
 import Footer from "./Footer";
 import { API_URL } from "./apiConfig";
 import "./index.css";
@@ -54,12 +54,12 @@ function Report() {
 
   return (
     <div>
-      <Header />
+      <SiteHeader />
 
       {/* Top Back Navigation */}
       <div style={{ maxWidth: "900px", margin: "24px auto 0", padding: "0 20px" }}>
         <Link
-          to={creatorSlug ? `/creators/${creatorSlug}` : "/certificates"}
+          to={creatorSlug ? `/creators/${creatorSlug}` : "/"}
           className="button"
           style={{
             display: "inline-flex",
@@ -69,7 +69,7 @@ function Report() {
             padding: "8px 16px",
           }}
         >
-          ← {creatorSlug ? `Back to ${creatorName || "Creator"}` : "Back to Directory"}
+          ← {creatorSlug ? `Back to ${creatorName || "Creator"}` : "Back to discover"}
         </Link>
       </div>
 
@@ -91,10 +91,10 @@ function Report() {
                 Thank you for bringing this to our attention. Our team will review the flag shortly.
               </p>
               <Link
-                to={creatorSlug ? `/creators/${creatorSlug}` : "/certificates"}
+                to={creatorSlug ? `/creators/${creatorSlug}` : "/"}
                 className="button"
               >
-                Return to {creatorName || "Directory"}
+                Return to {creatorName || "discover"}
               </Link>
             </div>
           ) : (
@@ -184,7 +184,7 @@ function Report() {
         </div>
       </section>
 
-      <Footer />
+      <Footer showAbout={false} />
     </div>
   );
 }

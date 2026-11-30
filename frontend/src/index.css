@@ -529,6 +529,28 @@ a {
   transition: transform 0.35s ease;
 }
 
+.creator-gallery-item video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: #111;
+}
+
+.creator-gallery-text {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  aspect-ratio: 1;
+  overflow: hidden;
+  padding: 12px;
+  background: #fbfaf7;
+  color: #242321;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 13px/1.5 Georgia, serif;
+}
+
 .creator-gallery-item:hover img {
   transform: scale(1.06);
 }
